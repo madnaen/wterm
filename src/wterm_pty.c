@@ -57,6 +57,8 @@ static pid_t g_child_pid = -1;
 static Cell g_grid[TERM_ROWS][TERM_COLS];
 static int g_cur_row = 0;
 static int g_cur_col = 0;
+static int g_sel_active = 0, g_selecting = 0;
+static int g_sel_r0 = 0, g_sel_c0 = 0, g_sel_r1 = 0, g_sel_c1 = 0;
 static SDL_Color g_fg;
 static SDL_Color g_bg;
 static int g_has_bg = 0;
@@ -420,11 +422,50 @@ long long wterm_poll(void) {
         if (ev.type == SDL_WINDOWEVENT && ev.window.event == SDL_WINDOWEVENT_SIZE_CHANGED) {
             sync_pty_size();
         }
+        if (ev.type == SDL_MOUSEBUTTONDOWN && ev.button.button == SDL_BUTTON_LEFT) {
+            int col = (ev.button.x * g_dpi_scale - PAD_X * g_dpi_scale) / g_cell_w;
+            int row = (ev.button.y * g_dpi_scale - PAD_Y * g_dpi_scale) / g_cell_h;
+            if (col < 0) col = 0; if (col >= TERM_COLS) col = TERM_COLS - 1;
+            if (row < 0) row = 0; if (row >= TERM_ROWS) row = TERM_ROWS - 1;
+            g_sel_r0 = g_sel_r1 = row; g_sel_c0 = g_sel_c1 = col;
+            g_selecting = 1; g_sel_active = 0;
+        }
+        if (ev.type == SDL_MOUSEMOTION && g_selecting) {
+            int col = (ev.motion.x * g_dpi_scale - PAD_X * g_dpi_scale) / g_cell_w;
+            int row = (ev.motion.y * g_dpi_scale - PAD_Y * g_dpi_scale) / g_cell_h;
+            if (col < 0) col = 0; if (col >= TERM_COLS) col = TERM_COLS - 1;
+            if (row < 0) row = 0; if (row >= TERM_ROWS) row = TERM_ROWS - 1;
+            g_sel_r1 = row; g_sel_c1 = col;
+            g_sel_active = (g_sel_r0 != g_sel_r1 || g_sel_c0 != g_sel_c1);
+        }
+        if (ev.type == SDL_MOUSEBUTTONUP && ev.button.button == SDL_BUTTON_LEFT) {
+            g_selecting = 0;
+        }
         if (ev.type == SDL_TEXTINPUT) send_bytes(ev.text.text, strlen(ev.text.text));
         if (ev.type == SDL_KEYDOWN) {
             SDL_Keycode k = ev.key.keysym.sym;
             SDL_Keymod m = ev.key.keysym.mod;
-            if ((m & KMOD_GUI) && k == SDLK_v) {
+            if ((m & KMOD_GUI) && k == SDLK_c && g_sel_active) {
+                int r0 = g_sel_r0, c0 = g_sel_c0, r1 = g_sel_r1, c1 = g_sel_c1;
+                if (r0 > r1 || (r0 == r1 && c0 > c1)) { int t = r0; r0 = r1; r1 = t; t = c0; c0 = c1; c1 = t; }
+                char out[TERM_ROWS * TERM_COLS * 4 + 64];
+                int len = 0;
+                for (int r = r0; r <= r1 && len < (int)sizeof(out) - 8; r++) {
+                    int start = (r == r0) ? c0 : 0;
+                    int end = (r == r1) ? c1 : TERM_COLS - 1;
+                    int last_nonempty = start - 1;
+                    for (int c = start; c <= end; c++) if (g_grid[r][c].utf8[0]) last_nonempty = c;
+                    for (int c = start; c <= last_nonempty && len < (int)sizeof(out) - 8; c++) {
+                        const char *u = g_grid[r][c].utf8[0] ? g_grid[r][c].utf8 : " ";
+                        size_t un = strlen(u);
+                        memcpy(out + len, u, un); len += (int)un;
+                    }
+                    if (r < r1) out[len++] = '\n';
+                }
+                out[len] = '\0';
+                SDL_SetClipboardText(out);
+                g_sel_active = 0;
+            } else if ((m & KMOD_GUI) && k == SDLK_v) {
                 char *cb = SDL_GetClipboardText();
                 if (cb) { send_bytes(cb, strlen(cb)); SDL_free(cb); }
             } else if ((m & KMOD_GUI) && (k == SDLK_EQUALS || k == SDLK_PLUS)) load_font(g_font_size + 1);
@@ -477,12 +518,20 @@ void wterm_render(void) {
     if (g_font) {
         int px = PAD_X * g_dpi_scale;
         int py = PAD_Y * g_dpi_scale;
+        int sr0 = g_sel_r0, sc0 = g_sel_c0, sr1 = g_sel_r1, sc1 = g_sel_c1;
+        if (sr0 > sr1 || (sr0 == sr1 && sc0 > sc1)) { int t = sr0; sr0 = sr1; sr1 = t; t = sc0; sc0 = sc1; sc1 = t; }
+        SDL_SetRenderDrawBlendMode(g_ren, SDL_BLENDMODE_BLEND);
         for (int r = 0; r < TERM_ROWS; r++) {
             for (int c = 0; c < TERM_COLS; c++) {
-                Cell *cell = &g_grid[r][c];
-                if (!cell->utf8[0]) continue;
                 int x = px + c * g_cell_w;
                 int y = py + r * g_cell_h;
+                if (g_sel_active && ((r > sr0 && r < sr1) || (r == sr0 && r == sr1 && c >= sc0 && c <= sc1) || (r == sr0 && r != sr1 && c >= sc0) || (r == sr1 && r != sr0 && c <= sc1))) {
+                    SDL_SetRenderDrawColor(g_ren, 52, 211, 153, 80);
+                    SDL_Rect s_rc = { x, y, g_cell_w + 1, g_cell_h };
+                    SDL_RenderFillRect(g_ren, &s_rc);
+                }
+                Cell *cell = &g_grid[r][c];
+                if (!cell->utf8[0]) continue;
                 if (cell->has_bg) {
                     SDL_SetRenderDrawColor(g_ren, cell->bg.r, cell->bg.g, cell->bg.b, 255);
                     SDL_Rect bg_rc = { x, y, g_cell_w + 1, g_cell_h };
