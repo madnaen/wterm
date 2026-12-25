@@ -11,12 +11,14 @@
 #if defined(__APPLE__)
 #include <util.h>
 extern unsigned char *wterm_render_emoji_rgba(const char *utf8, int size);
+extern void wterm_setup_macos_menu(void);
 #else
 #include <pty.h>
 #endif
 
 #define TERM_ROWS 32
 #define TERM_COLS 120
+#define SCROLLBACK_LINES 1000
 #define PAD_X 14
 #define PAD_Y 12
 
@@ -55,6 +57,11 @@ static int g_master_fd = -1;
 static pid_t g_child_pid = -1;
 
 static Cell g_grid[TERM_ROWS][TERM_COLS];
+static Cell g_sb[SCROLLBACK_LINES][TERM_COLS];
+static int g_sb_head = 0;
+static int g_sb_count = 0;
+static int g_scroll_offset = 0;
+static int g_quit_req = 0;
 static int g_cur_row = 0;
 static int g_cur_col = 0;
 static int g_sel_active = 0, g_selecting = 0;
@@ -123,7 +130,7 @@ static void apply_sgr(const char *params) {
     }
 }
 
-#define GLYPH_CACHE_CAP 2048
+#define GLYPH_CACHE_CAP 4096
 
 typedef struct {
     char utf8[5];
@@ -150,7 +157,7 @@ static GlyphCache *cache_get(const char *utf8, SDL_Color fg, int is_emoji) {
     for (const char *p = utf8; *p; p++) { h ^= (unsigned char)*p; h *= 16777619u; }
     h ^= key;
     int idx = (int)(h % GLYPH_CACHE_CAP);
-    for (int probe = 0; probe < 16; probe++) {
+    for (int probe = 0; probe < 32; probe++) {
         GlyphCache *e = &g_cache[(idx + probe) % GLYPH_CACHE_CAP];
         if (!e->used) {
             SDL_Texture *tex = NULL;
@@ -224,15 +231,33 @@ static void term_clear(void) {
     memset(g_grid, 0, sizeof(g_grid));
     g_cur_row = 0;
     g_cur_col = 0;
+    g_scroll_offset = 0;
     g_fg = DEFAULT_FG;
     g_bg = DEFAULT_BG;
     g_has_bg = 0;
+    g_dirty = 1;
 }
 
 static void term_scroll(void) {
+    memcpy(g_sb[g_sb_head], g_grid[0], sizeof(g_grid[0]));
+    g_sb_head = (g_sb_head + 1) % SCROLLBACK_LINES;
+    if (g_sb_count < SCROLLBACK_LINES) g_sb_count++;
     for (int r = 1; r < TERM_ROWS; r++) memcpy(g_grid[r - 1], g_grid[r], sizeof(g_grid[0]));
     memset(g_grid[TERM_ROWS - 1], 0, sizeof(g_grid[0]));
     g_cur_row = TERM_ROWS - 1;
+}
+
+static int is_emoji_utf8(const char *u) {
+    unsigned char b0 = (unsigned char)u[0];
+    if (b0 >= 0xF0) return 1;
+    if (b0 == 0xE2) {
+        unsigned char b1 = (unsigned char)u[1];
+        unsigned char b2 = (unsigned char)u[2];
+        unsigned int cp = ((b0 & 0x0F) << 12) | ((b1 & 0x3F) << 6) | (b2 & 0x3F);
+        if ((cp >= 0x2600 && cp <= 0x27BF) || (cp >= 0x2300 && cp <= 0x23FF) || (cp >= 0x2B00 && cp <= 0x2BFF))
+            return 1;
+    }
+    return 0;
 }
 
 static void put_utf8_cell(const char *u) {
@@ -396,6 +421,9 @@ long long wterm_init(const char *title, long long w, long long h) {
         sync_pty_size();
     }
     SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "1");
+#if defined(__APPLE__)
+    wterm_setup_macos_menu();
+#endif
     return 0;
 }
 
@@ -417,10 +445,71 @@ static void send_bytes(const char *s, size_t n) {
     if (g_master_fd >= 0 && n > 0) (void)write(g_master_fd, s, n);
 }
 
+void wterm_action_new_window(void) {
+    if (fork() == 0) {
+        execlp("wterm", "wterm", (char *)NULL);
+        _exit(127);
+    }
+}
+
+void wterm_action_settings(void) {
+    const char *home = getenv("HOME");
+    if (home) {
+        char cmd[640];
+        snprintf(cmd, sizeof(cmd),
+                 "mkdir -p '%s/.config/wterm' && ([ -f '%s/.config/wterm/wterm.conf' ] || printf 'font_size=14\\nwidth=1080\\nheight=640\\n' > '%s/.config/wterm/wterm.conf') && open -e '%s/.config/wterm/wterm.conf'",
+                 home, home, home, home);
+        (void)system(cmd);
+    }
+}
+
+void wterm_action_copy(void) {
+    if (!g_sel_active) return;
+    int r0 = g_sel_r0, c0 = g_sel_c0, r1 = g_sel_r1, c1 = g_sel_c1;
+    if (r0 > r1 || (r0 == r1 && c0 > c1)) { int t = r0; r0 = r1; r1 = t; t = c0; c0 = c1; c1 = t; }
+    char out[TERM_ROWS * TERM_COLS * 4 + 64];
+    int len = 0;
+    for (int r = r0; r <= r1 && len < (int)sizeof(out) - 8; r++) {
+        int start = (r == r0) ? c0 : 0;
+        int end = (r == r1) ? c1 : TERM_COLS - 1;
+        int last_nonempty = start - 1;
+        for (int c = start; c <= end; c++) if (g_grid[r][c].utf8[0]) last_nonempty = c;
+        for (int c = start; c <= last_nonempty && len < (int)sizeof(out) - 8; c++) {
+            const char *u = g_grid[r][c].utf8[0] ? g_grid[r][c].utf8 : " ";
+            size_t un = strlen(u);
+            memcpy(out + len, u, un); len += (int)un;
+        }
+        if (r < r1) out[len++] = '\n';
+    }
+    out[len] = '\0';
+    SDL_SetClipboardText(out);
+    g_sel_active = 0;
+    g_dirty = 1;
+}
+
+void wterm_action_paste(void) {
+    char *cb = SDL_GetClipboardText();
+    if (cb) { send_bytes(cb, strlen(cb)); SDL_free(cb); }
+}
+
+void wterm_action_clear(void) { term_clear(); }
+void wterm_action_zoom_in(void) { load_font(g_font_size + 1); sync_pty_size(); g_dirty = 1; }
+void wterm_action_zoom_out(void) { load_font(g_font_size - 1); sync_pty_size(); g_dirty = 1; }
+void wterm_action_quit(void) { g_quit_req = 1; }
+
 long long wterm_poll(void) {
+    if (g_quit_req) return 1;
     SDL_Event ev;
     while (SDL_PollEvent(&ev)) {
         if (ev.type == SDL_QUIT) return 1;
+        if (ev.type == SDL_MOUSEWHEEL) {
+            int delta = ev.wheel.y * 3;
+            if (ev.wheel.direction == SDL_MOUSEWHEEL_FLIPPED) delta = -delta;
+            g_scroll_offset += delta;
+            if (g_scroll_offset < 0) g_scroll_offset = 0;
+            if (g_scroll_offset > g_sb_count) g_scroll_offset = g_sb_count;
+            g_dirty = 1;
+        }
         if (ev.type == SDL_WINDOWEVENT && ev.window.event == SDL_WINDOWEVENT_SIZE_CHANGED) {
             sync_pty_size();
         }
@@ -444,63 +533,30 @@ long long wterm_poll(void) {
         if (ev.type == SDL_MOUSEBUTTONUP && ev.button.button == SDL_BUTTON_LEFT) {
             g_selecting = 0;
         }
-        if (ev.type == SDL_TEXTINPUT) send_bytes(ev.text.text, strlen(ev.text.text));
+        if (ev.type == SDL_TEXTINPUT) { g_scroll_offset = 0; send_bytes(ev.text.text, strlen(ev.text.text)); }
         if (ev.type == SDL_KEYDOWN) {
             SDL_Keycode k = ev.key.keysym.sym;
             SDL_Keymod m = ev.key.keysym.mod;
-            if ((m & KMOD_GUI) && k == SDLK_c && g_sel_active) {
-                int r0 = g_sel_r0, c0 = g_sel_c0, r1 = g_sel_r1, c1 = g_sel_c1;
-                if (r0 > r1 || (r0 == r1 && c0 > c1)) { int t = r0; r0 = r1; r1 = t; t = c0; c0 = c1; c1 = t; }
-                char out[TERM_ROWS * TERM_COLS * 4 + 64];
-                int len = 0;
-                for (int r = r0; r <= r1 && len < (int)sizeof(out) - 8; r++) {
-                    int start = (r == r0) ? c0 : 0;
-                    int end = (r == r1) ? c1 : TERM_COLS - 1;
-                    int last_nonempty = start - 1;
-                    for (int c = start; c <= end; c++) if (g_grid[r][c].utf8[0]) last_nonempty = c;
-                    for (int c = start; c <= last_nonempty && len < (int)sizeof(out) - 8; c++) {
-                        const char *u = g_grid[r][c].utf8[0] ? g_grid[r][c].utf8 : " ";
-                        size_t un = strlen(u);
-                        memcpy(out + len, u, un); len += (int)un;
-                    }
-                    if (r < r1) out[len++] = '\n';
-                }
-                out[len] = '\0';
-                SDL_SetClipboardText(out);
-                g_sel_active = 0;
-            } else if ((m & KMOD_GUI) && k == SDLK_v) {
-                char *cb = SDL_GetClipboardText();
-                if (cb) { send_bytes(cb, strlen(cb)); SDL_free(cb); }
-            } else if ((m & KMOD_GUI) && (k == SDLK_EQUALS || k == SDLK_PLUS)) load_font(g_font_size + 1);
-            else if ((m & KMOD_GUI) && k == SDLK_MINUS) load_font(g_font_size - 1);
-            else if ((m & KMOD_GUI) && k == SDLK_k) term_clear();
+            if ((m & KMOD_GUI) && k == SDLK_c) wterm_action_copy();
+            else if ((m & KMOD_GUI) && k == SDLK_v) wterm_action_paste();
+            else if ((m & KMOD_GUI) && (k == SDLK_EQUALS || k == SDLK_PLUS)) wterm_action_zoom_in();
+            else if ((m & KMOD_GUI) && k == SDLK_MINUS) wterm_action_zoom_out();
+            else if ((m & KMOD_GUI) && k == SDLK_k) wterm_action_clear();
             else if ((m & KMOD_GUI) && k == SDLK_q) return 1;
-            else if ((m & KMOD_GUI) && k == SDLK_n) {
-                if (fork() == 0) {
-                    execlp("wterm", "wterm", (char *)NULL);
-                    _exit(127);
-                }
-            } else if ((m & KMOD_GUI) && k == SDLK_COMMA) {
-                const char *home = getenv("HOME");
-                if (home) {
-                    char cmd[640];
-                    snprintf(cmd, sizeof(cmd),
-                             "mkdir -p '%s/.config/wterm' && ([ -f '%s/.config/wterm/wterm.conf' ] || printf 'font_size=14\\nwidth=1080\\nheight=640\\n' > '%s/.config/wterm/wterm.conf') && open -e '%s/.config/wterm/wterm.conf'",
-                             home, home, home, home);
-                    (void)system(cmd);
-                }
-            }
+            else if ((m & KMOD_GUI) && k == SDLK_n) wterm_action_new_window();
+            else if ((m & KMOD_GUI) && k == SDLK_COMMA) wterm_action_settings();
             else if (m & KMOD_CTRL) {
+                g_scroll_offset = 0;
                 if (k == SDLK_c) send_bytes("\x03", 1);
                 else if (k == SDLK_d) send_bytes("\x04", 1);
                 else if (k == SDLK_l) { term_clear(); send_bytes("\x0c", 1); }
-            } else if (k == SDLK_RETURN || k == SDLK_KP_ENTER) send_bytes("\r", 1);
-            else if (k == SDLK_BACKSPACE) send_bytes("\x7f", 1);
-            else if (k == SDLK_TAB) send_bytes("\t", 1);
-            else if (k == SDLK_UP) send_bytes("\x1b[A", 3);
-            else if (k == SDLK_DOWN) send_bytes("\x1b[B", 3);
-            else if (k == SDLK_RIGHT) send_bytes("\x1b[C", 3);
-            else if (k == SDLK_LEFT) send_bytes("\x1b[D", 3);
+            } else if (k == SDLK_RETURN || k == SDLK_KP_ENTER) { g_scroll_offset = 0; send_bytes("\r", 1); }
+            else if (k == SDLK_BACKSPACE) { g_scroll_offset = 0; send_bytes("\x7f", 1); }
+            else if (k == SDLK_TAB) { g_scroll_offset = 0; send_bytes("\t", 1); }
+            else if (k == SDLK_UP) { g_scroll_offset = 0; send_bytes("\x1b[A", 3); }
+            else if (k == SDLK_DOWN) { g_scroll_offset = 0; send_bytes("\x1b[B", 3); }
+            else if (k == SDLK_RIGHT) { g_scroll_offset = 0; send_bytes("\x1b[C", 3); }
+            else if (k == SDLK_LEFT) { g_scroll_offset = 0; send_bytes("\x1b[D", 3); }
         }
     }
     if (g_master_fd >= 0) {
@@ -508,6 +564,7 @@ long long wterm_poll(void) {
         ssize_t n;
         while ((n = read(g_master_fd, buf, sizeof(buf))) > 0) {
             for (ssize_t i = 0; i < n; i++) term_putc(buf[i]);
+            g_scroll_offset = 0;
             g_dirty = 1;
         }
     }
@@ -530,6 +587,15 @@ void wterm_render(void) {
         if (sr0 > sr1 || (sr0 == sr1 && sc0 > sc1)) { int t = sr0; sr0 = sr1; sr1 = t; t = sc0; sc0 = sc1; sc1 = t; }
         SDL_SetRenderDrawBlendMode(g_ren, SDL_BLENDMODE_BLEND);
         for (int r = 0; r < TERM_ROWS; r++) {
+            const Cell *row_cells = g_grid[r];
+            if (g_scroll_offset > 0) {
+                if (r < g_scroll_offset) {
+                    int sb_idx = (g_sb_head - g_scroll_offset + r + SCROLLBACK_LINES * 2) % SCROLLBACK_LINES;
+                    row_cells = g_sb[sb_idx];
+                } else {
+                    row_cells = g_grid[r - g_scroll_offset];
+                }
+            }
             for (int c = 0; c < TERM_COLS; c++) {
                 int x = px + c * g_cell_w;
                 int y = py + r * g_cell_h;
@@ -538,7 +604,7 @@ void wterm_render(void) {
                     SDL_Rect s_rc = { x, y, g_cell_w + 1, g_cell_h };
                     SDL_RenderFillRect(g_ren, &s_rc);
                 }
-                Cell *cell = &g_grid[r][c];
+                const Cell *cell = &row_cells[c];
                 if (!cell->utf8[0]) continue;
                 if (cell->has_bg) {
                     SDL_SetRenderDrawColor(g_ren, cell->bg.r, cell->bg.g, cell->bg.b, 255);
@@ -546,7 +612,7 @@ void wterm_render(void) {
                     SDL_RenderFillRect(g_ren, &bg_rc);
                 }
                 if (cell->utf8[0] == ' ' && cell->utf8[1] == '\0') continue;
-                int is_emoji = ((unsigned char)cell->utf8[0] >= 0xF0);
+                int is_emoji = is_emoji_utf8(cell->utf8);
                 GlyphCache *gc = cache_get(cell->utf8, cell->fg, is_emoji);
                 if (gc && gc->tex) {
                     SDL_Rect dst = is_emoji
@@ -558,7 +624,7 @@ void wterm_render(void) {
         }
     }
 
-    if (((SDL_GetTicks() / 500) % 2) == 0) {
+    if (g_scroll_offset == 0 && ((SDL_GetTicks() / 500) % 2) == 0) {
         SDL_SetRenderDrawColor(g_ren, CURSOR_FG.r, CURSOR_FG.g, CURSOR_FG.b, 255);
         SDL_Rect cur = { PAD_X * g_dpi_scale + g_cur_col * g_cell_w, PAD_Y * g_dpi_scale + g_cur_row * g_cell_h, g_cell_w, g_cell_h };
         SDL_RenderFillRect(g_ren, &cur);

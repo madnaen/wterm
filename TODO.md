@@ -12,7 +12,7 @@
 | Live RAM (RSS) | **`76.7 MB`** | **`18.4 MB`** | `99.3 MB` |
 
 ## Known Issues / Next TODO
-- [ ] **Emoji stress bug:** emojis fail to appear on heavy single-line stress output (`print('🔥 🚀 ✅ ⚡ 🌿 ' * 5000)`), and 3-byte emojis (`✅`, `⚡`) need CoreText fallback too.
-- [ ] **Native macOS menu bar (`NSMenu`):** currently only shows SDL's default `Window` menu — add `wterm` (`Settings… Cmd+,`, `Quit Cmd+Q`), `Shell` (`New Window Cmd+N`, `New Tab Cmd+T`), `Edit` (`Copy Cmd+C`, `Paste Cmd+V`, `Clear Cmd+K`), `View` (`Zoom In/Out`).
-- [ ] **Scrollback buffer + mouse wheel / trackpad scroll:** currently fixed to the visible `32×120` grid with no scrollback history.
+- [x] **Emoji stress bug:** cached `CTFontRef` in CoreText, bumped glyph cache to `4096` slots (`32` probes), and added 3-byte emoji fallback (`U+2600..U+27BF`, `U+2300..U+23FF`, `U+2B00..U+2BFF` for `✅`, `⚡`, etc.).
+- [x] **Native macOS menu bar (`NSMenu`):** added `src/wterm_menu_macos.m` with `wterm` (`Settings… Cmd+,`, `Quit Cmd+Q`), `Shell` (`New Window Cmd+N`, `New Tab Cmd+T`), `Edit` (`Copy Cmd+C`, `Paste Cmd+V`, `Clear Cmd+K`), `View` (`Zoom In/Out`).
+- [x] **Scrollback buffer + mouse wheel / trackpad scroll:** added `1000`-line ring buffer with `SDL_MOUSEWHEEL` support and auto-snap to live bottom on input/output.
 - [ ] **Move core ANSI/grid logic into Wang (`.wg`)** to raise Wang share above `11.1%`.

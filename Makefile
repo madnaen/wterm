@@ -4,8 +4,8 @@ SDL_LIBS   := $(shell pkg-config --libs sdl2 SDL2_ttf 2>/dev/null || echo -L/opt
 UNAME_S    := $(shell uname -s)
 
 ifeq ($(UNAME_S),Darwin)
-  EMOJI_SRC := src/wterm_emoji_macos.m
-  MAC_FW    := -framework CoreGraphics -framework CoreText -framework CoreFoundation
+  EMOJI_SRC := src/wterm_emoji_macos.m src/wterm_menu_macos.m
+  MAC_FW    := -framework Cocoa -framework CoreGraphics -framework CoreText -framework CoreFoundation
 else
   EMOJI_SRC :=
   MAC_FW    :=

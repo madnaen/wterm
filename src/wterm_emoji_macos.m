@@ -5,15 +5,22 @@
 #include <stdlib.h>
 #include <string.h>
 
+static CTFontRef g_emoji_font = NULL;
+static int g_emoji_font_size = 0;
+
 // Renders a single UTF-8 emoji string into a newly malloc'd RGBA8888 buffer (size x size).
 unsigned char *wterm_render_emoji_rgba(const char *utf8, int size) {
     if (!utf8 || !*utf8 || size <= 0) return NULL;
     CFStringRef str = CFStringCreateWithCString(NULL, utf8, kCFStringEncodingUTF8);
     if (!str) return NULL;
 
-    CTFontRef font = CTFontCreateWithName(CFSTR("Apple Color Emoji"), (CGFloat)(size * 0.85), NULL);
+    if (!g_emoji_font || g_emoji_font_size != size) {
+        if (g_emoji_font) CFRelease(g_emoji_font);
+        g_emoji_font = CTFontCreateWithName(CFSTR("Apple Color Emoji"), (CGFloat)(size * 0.85), NULL);
+        g_emoji_font_size = size;
+    }
     CFStringRef keys[] = { kCTFontAttributeName };
-    CFTypeRef vals[] = { font };
+    CFTypeRef vals[] = { g_emoji_font };
     CFDictionaryRef attrs = CFDictionaryCreate(NULL, (const void **)keys, (const void **)vals, 1,
                                                &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
     CFAttributedStringRef attrStr = CFAttributedStringCreate(NULL, str, attrs);
@@ -36,7 +43,6 @@ unsigned char *wterm_render_emoji_rgba(const char *utf8, int size) {
     CFRelease(line);
     CFRelease(attrStr);
     CFRelease(attrs);
-    CFRelease(font);
     CFRelease(str);
     return buf;
 }
