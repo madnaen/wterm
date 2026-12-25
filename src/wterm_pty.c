@@ -319,7 +319,7 @@ void wterm_render(void) {
                 int y = py + r * g_cell_h;
                 if (cell->has_bg) {
                     SDL_SetRenderDrawColor(g_ren, cell->bg.r, cell->bg.g, cell->bg.b, 255);
-                    SDL_Rect bg_rc = { x, y, g_cell_w, g_cell_h };
+                    SDL_Rect bg_rc = { x, y, g_cell_w + 1, g_cell_h };
                     SDL_RenderFillRect(g_ren, &bg_rc);
                 }
                 if (cell->utf8[0] == ' ' && cell->utf8[1] == '\0') continue;
@@ -327,7 +327,7 @@ void wterm_render(void) {
                 if (!surf) continue;
                 SDL_Texture *tex = SDL_CreateTextureFromSurface(g_ren, surf);
                 if (tex) {
-                    SDL_Rect dst = { x, y, surf->w, surf->h };
+                    SDL_Rect dst = { x, y + (g_cell_h - surf->h) / 2, surf->w, surf->h };
                     SDL_RenderCopy(g_ren, tex, NULL, &dst);
                     SDL_DestroyTexture(tex);
                 }
