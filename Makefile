@@ -1,6 +1,6 @@
 WANGC ?= wangc
-SDL_CFLAGS := $(shell pkg-config --cflags sdl2 2>/dev/null || echo -I/opt/homebrew/include)
-SDL_LIBS   := $(shell pkg-config --libs sdl2 2>/dev/null || echo -L/opt/homebrew/lib -lSDL2)
+SDL_CFLAGS := $(shell pkg-config --cflags sdl2 SDL2_ttf 2>/dev/null || echo -I/opt/homebrew/include)
+SDL_LIBS   := $(shell pkg-config --libs sdl2 SDL2_ttf 2>/dev/null || echo -L/opt/homebrew/lib -lSDL2 -lSDL2_ttf)
 
 .PHONY: all build test clean
 
