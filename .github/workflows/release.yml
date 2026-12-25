@@ -1,0 +1,23 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+jobs:
+  release-macos:
+    runs-on: macos-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install sdl2 sdl2_ttf
+      - run: |
+          git clone --depth 1 https://github.com/karawangdev/wang.git /tmp/wang
+          make -C /tmp/wang
+          cp /tmp/wang/wangc /usr/local/bin/wangc
+      - run: make test
+      - run: tar -czf wterm-macos-arm64.tar.gz wterm
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: wterm-macos-arm64.tar.gz

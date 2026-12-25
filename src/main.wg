@@ -9,19 +9,39 @@ extern fn wterm_render()
 extern fn wterm_sleep(ms: i64)
 extern fn wterm_close()
 
-fn apply_karawang_theme() {
+fn apply_karawang_theme() -> i64 {
     // Obsidian-emerald background (#090E0C)
     wterm_set_bg(9, 14, 12)
     // Soft mint-white foreground (#E6F2EC)
     wterm_set_fg(230, 242, 236)
     // Emerald cursor (#34D399)
     wterm_set_cursor(52, 211, 153)
+    return 0
+}
+
+fn load_config_font() -> i64 {
+    let home: str = env_get("HOME")
+    if str_len(home) == 0 { return 14 }
+    let cfg_path: str = home + "/.config/wterm/wterm.conf"
+    if !fs_exists(cfg_path) { return 14 }
+    let raw: str = fs_read(cfg_path)
+    let lines: [str] = str_split(raw, "\n")
+    for line in lines {
+        if str_starts_with(line, "font_size=") {
+            let parts: [str] = str_split(line, "=")
+            if len(parts) >= 2 {
+                let v: i64 = str_to_i64(str_trim(parts[1]))
+                if v >= 10 && v <= 28 { return v }
+            }
+        }
+    }
+    return 14
 }
 
 fn main() {
     let win_w: i64 = 1080
     let win_h: i64 = 640
-    let font_pt: i64 = 14
+    let font_pt: i64 = load_config_font()
     let frame_ms: i64 = 16
 
     apply_karawang_theme()
