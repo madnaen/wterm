@@ -617,12 +617,16 @@ long long wterm_poll(void) {
     while (SDL_PollEvent(&ev)) {
         if (ev.type == SDL_QUIT) return 1;
         if (ev.type == SDL_MOUSEWHEEL) {
-            int delta = ev.wheel.y * 3;
-            if (ev.wheel.direction == SDL_MOUSEWHEEL_FLIPPED) delta = -delta;
-            g_scroll_offset += delta;
-            if (g_scroll_offset < 0) g_scroll_offset = 0;
-            if (g_scroll_offset > g_sb_count) g_scroll_offset = g_sb_count;
-            g_dirty = 1;
+            int dy = ev.wheel.y;
+            if (dy == 0 && ev.wheel.preciseY != 0.0f) {
+                dy = (ev.wheel.preciseY > 0.0f) ? 1 : -1;
+            }
+            if (dy != 0) {
+                g_scroll_offset += dy * 3;
+                if (g_scroll_offset < 0) g_scroll_offset = 0;
+                if (g_scroll_offset > g_sb_count) g_scroll_offset = g_sb_count;
+                g_dirty = 1;
+            }
         }
         if (ev.type == SDL_WINDOWEVENT && ev.window.event == SDL_WINDOWEVENT_SIZE_CHANGED) {
             sync_pty_size();
@@ -686,6 +690,15 @@ long long wterm_poll(void) {
             else if (k == SDLK_DOWN) { g_scroll_offset = 0; send_bytes("\x1b[B", 3); }
             else if (k == SDLK_RIGHT) { g_scroll_offset = 0; send_bytes("\x1b[C", 3); }
             else if (k == SDLK_LEFT) { g_scroll_offset = 0; send_bytes("\x1b[D", 3); }
+            else if (k == SDLK_PAGEUP) {
+                g_scroll_offset += 10;
+                if (g_scroll_offset > g_sb_count) g_scroll_offset = g_sb_count;
+                g_dirty = 1;
+            } else if (k == SDLK_PAGEDOWN) {
+                g_scroll_offset -= 10;
+                if (g_scroll_offset < 0) g_scroll_offset = 0;
+                g_dirty = 1;
+            }
         }
     }
 #if defined(__APPLE__)
@@ -697,7 +710,6 @@ long long wterm_poll(void) {
         ssize_t n;
         while ((n = read(g_master_fd, buf, sizeof(buf))) > 0) {
             for (ssize_t i = 0; i < n; i++) term_putc(buf[i]);
-            g_scroll_offset = 0;
             g_dirty = 1;
         }
     }
@@ -790,6 +802,18 @@ void wterm_render(void) {
         }
     }
 
+    if (g_scroll_offset > 0 && g_sb_count > 0) {
+        int out_w = 0, out_h = 0;
+        SDL_GetRendererOutputSize(g_ren, &out_w, &out_h);
+        int tb_h = tab_bar_px();
+        int track_h = out_h - tb_h;
+        int thumb_h = (track_h * TERM_ROWS) / (g_sb_count + TERM_ROWS);
+        if (thumb_h < 24 * g_dpi_scale) thumb_h = 24 * g_dpi_scale;
+        int thumb_y = tb_h + (track_h - thumb_h) * (g_sb_count - g_scroll_offset) / g_sb_count;
+        SDL_SetRenderDrawColor(g_ren, 52, 211, 153, 160);
+        SDL_Rect sb_rc = { out_w - 6 * g_dpi_scale, thumb_y, 4 * g_dpi_scale, thumb_h };
+        SDL_RenderFillRect(g_ren, &sb_rc);
+    }
     if (g_scroll_offset == 0 && ((SDL_GetTicks() / 500) % 2) == 0) {
         SDL_SetRenderDrawColor(g_ren, CURSOR_FG.r, CURSOR_FG.g, CURSOR_FG.b, 255);
         SDL_Rect cur = { PAD_X * g_dpi_scale + g_cur_col * g_cell_w, tab_bar_px() + PAD_Y * g_dpi_scale + g_cur_row * g_cell_h, g_cell_w, g_cell_h };
