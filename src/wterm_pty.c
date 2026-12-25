@@ -191,7 +191,24 @@ static void term_putc(unsigned char c) {
                     for (int rr = g_cur_row + 1; rr < TERM_ROWS; rr++) memset(g_grid[rr], 0, sizeof(g_grid[0]));
                 }
             }
-            else if (c == 'C') {
+            else if (c == 'A') {
+                int n = atoi(g_csi_buf); if (n < 1) n = 1;
+                g_cur_row -= n;
+                if (g_cur_row < 0) g_cur_row = 0;
+            } else if (c == 'B') {
+                int n = atoi(g_csi_buf); if (n < 1) n = 1;
+                g_cur_row += n;
+                if (g_cur_row >= TERM_ROWS) g_cur_row = TERM_ROWS - 1;
+            } else if (c == 'K') {
+                int mode = atoi(g_csi_buf);
+                if (mode == 2) {
+                    memset(g_grid[g_cur_row], 0, sizeof(g_grid[0]));
+                } else if (mode == 1) {
+                    for (int cc = 0; cc <= g_cur_col && cc < TERM_COLS; cc++) g_grid[g_cur_row][cc].utf8[0] = '\0';
+                } else {
+                    for (int cc = g_cur_col; cc < TERM_COLS; cc++) g_grid[g_cur_row][cc].utf8[0] = '\0';
+                }
+            } else if (c == 'C') {
                 int n = atoi(g_csi_buf); if (n < 1) n = 1;
                 g_cur_col += n;
                 if (g_cur_col >= TERM_COLS) g_cur_col = TERM_COLS - 1;
