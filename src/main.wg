@@ -19,30 +19,37 @@ fn apply_karawang_theme() -> i64 {
     return 0
 }
 
-fn load_config_font() -> i64 {
+fn clamp_i64(v: i64, lo: i64, hi: i64) -> i64 {
+    if v < lo { return lo }
+    if v > hi { return hi }
+    return v
+}
+
+fn load_config_int(key: str, fallback: i64, lo: i64, hi: i64) -> i64 {
     let home: str = env_get("HOME")
-    if str_len(home) == 0 { return 14 }
+    if str_len(home) == 0 { return fallback }
     let cfg_path: str = home + "/.config/wterm/wterm.conf"
-    if !fs_exists(cfg_path) { return 14 }
+    if !fs_exists(cfg_path) { return fallback }
     let raw: str = fs_read(cfg_path)
+    let prefix: str = key + "="
     let lines: [str] = str_split(raw, "\n")
     for line in lines {
-        if str_starts_with(line, "font_size=") {
+        if str_starts_with(line, prefix) {
             let parts: [str] = str_split(line, "=")
             if len(parts) >= 2 {
                 let v: i64 = str_to_i64(str_trim(parts[1]))
-                if v >= 10 && v <= 28 { return v }
+                return clamp_i64(v, lo, hi)
             }
         }
     }
-    return 14
+    return fallback
 }
 
 fn main() {
-    let win_w: i64 = 1080
-    let win_h: i64 = 640
-    let font_pt: i64 = load_config_font()
-    let frame_ms: i64 = 16
+    let win_w: i64 = load_config_int("width", 1080, 480, 3840)
+    let win_h: i64 = load_config_int("height", 640, 320, 2160)
+    let font_pt: i64 = load_config_int("font_size", 14, 10, 28)
+    let frame_ms: i64 = load_config_int("frame_ms", 16, 4, 64)
 
     apply_karawang_theme()
     if wterm_init("wterm — Wang GPU Terminal", win_w, win_h) != 0 {
