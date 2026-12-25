@@ -121,7 +121,7 @@ static void apply_sgr(const char *params) {
     }
 }
 
-#define GLYPH_CACHE_CAP 512
+#define GLYPH_CACHE_CAP 2048
 
 typedef struct {
     char utf8[5];
@@ -501,7 +501,7 @@ long long wterm_poll(void) {
         }
     }
     if (g_master_fd >= 0) {
-        unsigned char buf[2048];
+        unsigned char buf[16384];
         ssize_t n;
         while ((n = read(g_master_fd, buf, sizeof(buf))) > 0) {
             for (ssize_t i = 0; i < n; i++) term_putc(buf[i]);
