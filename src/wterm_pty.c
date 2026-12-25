@@ -506,10 +506,8 @@ long long wterm_poll(void) {
     if (g_master_fd >= 0) {
         unsigned char buf[16384];
         ssize_t n;
-        int total = 0;
-        while (total < 262144 && (n = read(g_master_fd, buf, sizeof(buf))) > 0) {
+        while ((n = read(g_master_fd, buf, sizeof(buf))) > 0) {
             for (ssize_t i = 0; i < n; i++) term_putc(buf[i]);
-            total += (int)n;
             g_dirty = 1;
         }
     }
