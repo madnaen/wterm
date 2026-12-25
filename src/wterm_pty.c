@@ -262,7 +262,6 @@ static int resize_watch(void *userdata, SDL_Event *ev) {
     if (ev->type == SDL_WINDOWEVENT &&
         (ev->window.event == SDL_WINDOWEVENT_RESIZED || ev->window.event == SDL_WINDOWEVENT_SIZE_CHANGED)) {
         sync_pty_size();
-        wterm_render();
     }
     return 0;
 }
@@ -294,7 +293,7 @@ long long wterm_init(const char *title, long long w, long long h) {
         fcntl(g_master_fd, F_SETFL, fl | O_NONBLOCK);
         sync_pty_size();
     }
-    SDL_AddEventWatch(resize_watch, NULL);
+    SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "1");
     return 0;
 }
 
