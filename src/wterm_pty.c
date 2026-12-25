@@ -182,7 +182,15 @@ static void term_putc(unsigned char c) {
         if (c >= 0x40 && c <= 0x7E) {
             g_csi_buf[g_csi_len] = '\0';
             if (c == 'm') apply_sgr(g_csi_buf);
-            else if (c == 'J') term_clear();
+            else if (c == 'J') {
+                int mode = atoi(g_csi_buf);
+                if (mode == 2 || mode == 3) {
+                    term_clear();
+                } else if (mode == 0) {
+                    for (int cc = g_cur_col; cc < TERM_COLS; cc++) g_grid[g_cur_row][cc].utf8[0] = '\0';
+                    for (int rr = g_cur_row + 1; rr < TERM_ROWS; rr++) memset(g_grid[rr], 0, sizeof(g_grid[0]));
+                }
+            }
             else if (c == 'C') {
                 int n = atoi(g_csi_buf); if (n < 1) n = 1;
                 g_cur_col += n;
