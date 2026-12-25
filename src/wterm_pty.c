@@ -59,6 +59,8 @@ static int g_cur_row = 0;
 static int g_cur_col = 0;
 static int g_sel_active = 0, g_selecting = 0;
 static int g_sel_r0 = 0, g_sel_c0 = 0, g_sel_r1 = 0, g_sel_c1 = 0;
+static int g_dirty = 1;
+static Uint32 g_last_blink = 0;
 static SDL_Color g_fg;
 static SDL_Color g_bg;
 static int g_has_bg = 0;
@@ -428,7 +430,7 @@ long long wterm_poll(void) {
             if (col < 0) col = 0; if (col >= TERM_COLS) col = TERM_COLS - 1;
             if (row < 0) row = 0; if (row >= TERM_ROWS) row = TERM_ROWS - 1;
             g_sel_r0 = g_sel_r1 = row; g_sel_c0 = g_sel_c1 = col;
-            g_selecting = 1; g_sel_active = 0;
+            g_selecting = 1; g_sel_active = 0; g_dirty = 1;
         }
         if (ev.type == SDL_MOUSEMOTION && g_selecting) {
             int col = (ev.motion.x * g_dpi_scale - PAD_X * g_dpi_scale) / g_cell_w;
@@ -437,6 +439,7 @@ long long wterm_poll(void) {
             if (row < 0) row = 0; if (row >= TERM_ROWS) row = TERM_ROWS - 1;
             g_sel_r1 = row; g_sel_c1 = col;
             g_sel_active = (g_sel_r0 != g_sel_r1 || g_sel_c0 != g_sel_c1);
+            g_dirty = 1;
         }
         if (ev.type == SDL_MOUSEBUTTONUP && ev.button.button == SDL_BUTTON_LEFT) {
             g_selecting = 0;
@@ -503,8 +506,11 @@ long long wterm_poll(void) {
     if (g_master_fd >= 0) {
         unsigned char buf[16384];
         ssize_t n;
-        while ((n = read(g_master_fd, buf, sizeof(buf))) > 0) {
+        int total = 0;
+        while (total < 262144 && (n = read(g_master_fd, buf, sizeof(buf))) > 0) {
             for (ssize_t i = 0; i < n; i++) term_putc(buf[i]);
+            total += (int)n;
+            g_dirty = 1;
         }
     }
     return 0;
@@ -512,6 +518,10 @@ long long wterm_poll(void) {
 
 void wterm_render(void) {
     if (!g_ren) return;
+    Uint32 now = SDL_GetTicks();
+    if (!g_dirty && (now - g_last_blink) < 500) return;
+    g_dirty = 0;
+    g_last_blink = now;
     SDL_SetRenderDrawColor(g_ren, DEFAULT_BG.r, DEFAULT_BG.g, DEFAULT_BG.b, 255);
     SDL_RenderClear(g_ren);
 
