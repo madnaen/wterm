@@ -22,6 +22,7 @@ static pid_t g_child_pid = -1;
 static char g_lines[TERM_ROWS][TERM_COLS + 1];
 static int g_cur_row = 0;
 static int g_cur_col = 0;
+static int g_esc_state = 0; // 0=normal, 1=got ESC, 2=in CSI '['
 
 static void term_scroll(void) {
     for (int r = 1; r < TERM_ROWS; r++) memcpy(g_lines[r - 1], g_lines[r], TERM_COLS + 1);
@@ -30,6 +31,16 @@ static void term_scroll(void) {
 }
 
 static void term_putc(char c) {
+    if (g_esc_state == 1) {
+        if (c == '[') { g_esc_state = 2; return; }
+        g_esc_state = 0;
+        return;
+    }
+    if (g_esc_state == 2) {
+        if (c >= 0x40 && c <= 0x7E) g_esc_state = 0;
+        return;
+    }
+    if ((unsigned char)c == 0x1B) { g_esc_state = 1; return; }
     if (c == '\r') { g_cur_col = 0; return; }
     if (c == '\n') {
         g_cur_col = 0;
@@ -64,7 +75,7 @@ long long wterm_init(const char *title, long long w, long long h) {
     if (g_child_pid == 0) {
         const char *sh = getenv("SHELL");
         if (!sh || !*sh) sh = "/bin/sh";
-        setenv("TERM", "dumb", 1);
+        setenv("TERM", "xterm-256color", 1);
         execl(sh, sh, (char *)NULL);
         _exit(127);
     }
