@@ -61,6 +61,30 @@ fn is_emoji_bytes(b0: i64, b1: i64, b2: i64) -> i64 {
     return 0
 }
 
+// Clamp cursor row/col inside [0, max_val - 1] (compiled from pure Wang).
+fn clamp_cursor(v: i64, max_val: i64) -> i64 {
+    if v < 0 { return 0 }
+    if v >= max_val { return max_val - 1 }
+    return v
+}
+
+// Compute next tab stop column (multiple of 4), clamped to TERM_COLS.
+fn next_tab_col(col: i64, max_cols: i64) -> i64 {
+    let rem: i64 = col % 4
+    let nxt: i64 = col + (4 - rem)
+    if nxt > max_cols { return max_cols }
+    return nxt
+}
+
+// Map single CSI SGR code (30-37, 90-97, 40-47, 100-107) to ANSI 256 index, or -1 if not a basic color.
+fn sgr_to_ansi_idx(code: i64) -> i64 {
+    if code >= 30 && code <= 37 { return code - 30 }
+    if code >= 90 && code <= 97 { return code - 90 + 8 }
+    if code >= 40 && code <= 47 { return code - 40 }
+    if code >= 100 && code <= 107 { return code - 100 + 8 }
+    return -1
+}
+
 fn apply_karawang_theme() -> i64 {
     // Obsidian-emerald background (#090E0C)
     wterm_set_bg(9, 14, 12)

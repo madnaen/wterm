@@ -81,6 +81,9 @@ static int g_utf8_len = 0;
 
 extern long long wg_fn_ansi256_rgb(long long n);
 extern long long wg_fn_is_emoji_bytes(long long b0, long long b1, long long b2);
+extern long long wg_fn_clamp_cursor(long long v, long long max_val);
+extern long long wg_fn_next_tab_col(long long col, long long max_cols);
+extern long long wg_fn_sgr_to_ansi_idx(long long code);
 
 static SDL_Color ansi256(int n) {
     long long rgb = wg_fn_ansi256_rgb((long long)n);
@@ -103,10 +106,10 @@ static void apply_sgr(const char *params) {
         if (v == 0) { g_fg = DEFAULT_FG; g_bg = DEFAULT_BG; g_has_bg = 0; }
         else if (v == 39) g_fg = DEFAULT_FG;
         else if (v == 49) { g_bg = DEFAULT_BG; g_has_bg = 0; }
-        else if (v >= 30 && v <= 37) g_fg = ansi256(v - 30);
-        else if (v >= 90 && v <= 97) g_fg = ansi256(v - 90 + 8);
-        else if (v >= 40 && v <= 47) { g_bg = ansi256(v - 40); g_has_bg = 1; }
-        else if (v >= 100 && v <= 107) { g_bg = ansi256(v - 100 + 8); g_has_bg = 1; }
+        else if (v >= 30 && v <= 37) g_fg = ansi256((int)wg_fn_sgr_to_ansi_idx(v));
+        else if (v >= 90 && v <= 97) g_fg = ansi256((int)wg_fn_sgr_to_ansi_idx(v));
+        else if (v >= 40 && v <= 47) { g_bg = ansi256((int)wg_fn_sgr_to_ansi_idx(v)); g_has_bg = 1; }
+        else if (v >= 100 && v <= 107) { g_bg = ansi256((int)wg_fn_sgr_to_ansi_idx(v)); g_has_bg = 1; }
         else if (v == 38 && i + 2 < nv && vals[i + 1] == 5) { g_fg = ansi256(vals[i + 2]); i += 2; }
         else if (v == 48 && i + 2 < nv && vals[i + 1] == 5) { g_bg = ansi256(vals[i + 2]); g_has_bg = 1; i += 2; }
         else if (v == 38 && i + 4 < nv && vals[i + 1] == 2) {
@@ -273,12 +276,10 @@ static void term_putc(unsigned char c) {
             }
             else if (c == 'A') {
                 int n = atoi(g_csi_buf); if (n < 1) n = 1;
-                g_cur_row -= n;
-                if (g_cur_row < 0) g_cur_row = 0;
+                g_cur_row = (int)wg_fn_clamp_cursor(g_cur_row - n, TERM_ROWS);
             } else if (c == 'B') {
                 int n = atoi(g_csi_buf); if (n < 1) n = 1;
-                g_cur_row += n;
-                if (g_cur_row >= TERM_ROWS) g_cur_row = TERM_ROWS - 1;
+                g_cur_row = (int)wg_fn_clamp_cursor(g_cur_row + n, TERM_ROWS);
             } else if (c == 'K') {
                 int mode = atoi(g_csi_buf);
                 if (mode == 2) {
@@ -290,23 +291,18 @@ static void term_putc(unsigned char c) {
                 }
             } else if (c == 'C') {
                 int n = atoi(g_csi_buf); if (n < 1) n = 1;
-                g_cur_col += n;
-                if (g_cur_col >= TERM_COLS) g_cur_col = TERM_COLS - 1;
+                g_cur_col = (int)wg_fn_clamp_cursor(g_cur_col + n, TERM_COLS);
             } else if (c == 'D') {
                 int n = atoi(g_csi_buf); if (n < 1) n = 1;
-                g_cur_col -= n;
-                if (g_cur_col < 0) g_cur_col = 0;
+                g_cur_col = (int)wg_fn_clamp_cursor(g_cur_col - n, TERM_COLS);
             } else if (c == 'G') {
-                int col = atoi(g_csi_buf); if (col < 1) col = 1;
-                g_cur_col = col - 1;
-                if (g_cur_col >= TERM_COLS) g_cur_col = TERM_COLS - 1;
+                int col = atoi(g_csi_buf);
+                g_cur_col = (int)wg_fn_clamp_cursor(col - 1, TERM_COLS);
             } else if (c == 'H' || c == 'f') {
                 int row = 1, col = 1;
                 sscanf(g_csi_buf, "%d;%d", &row, &col);
-                g_cur_row = (row < 1 ? 0 : row - 1);
-                g_cur_col = (col < 1 ? 0 : col - 1);
-                if (g_cur_row >= TERM_ROWS) g_cur_row = TERM_ROWS - 1;
-                if (g_cur_col >= TERM_COLS) g_cur_col = TERM_COLS - 1;
+                g_cur_row = (int)wg_fn_clamp_cursor(row - 1, TERM_ROWS);
+                g_cur_col = (int)wg_fn_clamp_cursor(col - 1, TERM_COLS);
             }
             g_esc_state = 0;
         } else if (g_csi_len < 126) {
@@ -330,7 +326,7 @@ static void term_putc(unsigned char c) {
         return;
     }
     if (c == '\t') {
-        int next = (g_cur_col + 4) & ~3;
+        int next = (int)wg_fn_next_tab_col(g_cur_col, TERM_COLS);
         while (g_cur_col < next && g_cur_col < TERM_COLS) put_utf8_cell(" ");
         return;
     }
