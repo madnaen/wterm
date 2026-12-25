@@ -1,0 +1,20 @@
+WANGC ?= wangc
+SDL_CFLAGS := $(shell pkg-config --cflags sdl2 2>/dev/null || echo -I/opt/homebrew/include)
+SDL_LIBS   := $(shell pkg-config --libs sdl2 2>/dev/null || echo -L/opt/homebrew/lib -lSDL2)
+
+.PHONY: all build test clean
+
+all: build
+
+build:
+	$(WANGC) emit-c src/main.wg > /tmp/wterm_main.c
+	cc -O2 /tmp/wterm_main.c src/wterm_pty.c $(SDL_CFLAGS) $(SDL_LIBS) -o wterm
+	strip wterm
+	rm -f /tmp/wterm_main.c
+
+test: build
+	test -x ./wterm
+	@echo "PASS: wterm built successfully"
+
+clean:
+	rm -f wterm /tmp/wterm_main.c

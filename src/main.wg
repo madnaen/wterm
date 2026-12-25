@@ -1,0 +1,18 @@
+// wterm — minimal GPU-accelerated terminal emulator driven by pure Wang!
+extern fn wterm_init(title: str, w: i64, h: i64) -> i64
+extern fn wterm_poll() -> i64
+extern fn wterm_render()
+extern fn wterm_sleep(ms: i64)
+extern fn wterm_close()
+
+fn main() {
+    if wterm_init("wterm — Wang GPU Terminal", 960, 560) != 0 {
+        print("wterm_init failed")
+        return
+    }
+    while wterm_poll() == 0 {
+        wterm_render()
+        wterm_sleep(16)
+    }
+    wterm_close()
+}
