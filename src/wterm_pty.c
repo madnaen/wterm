@@ -19,6 +19,8 @@ extern void wterm_setup_macos_menu(void);
 #define TERM_ROWS 32
 #define TERM_COLS 120
 #define SCROLLBACK_LINES 1000
+#define MAX_TABS 8
+#define TAB_BAR_H 28
 #define PAD_X 14
 #define PAD_Y 12
 
@@ -78,6 +80,95 @@ static int g_csi_len = 0;
 static char g_utf8_buf[5];
 static int g_utf8_need = 0;
 static int g_utf8_len = 0;
+
+typedef struct {
+    int master_fd;
+    pid_t child_pid;
+    Cell grid[TERM_ROWS][TERM_COLS];
+    Cell sb[SCROLLBACK_LINES][TERM_COLS];
+    int sb_head, sb_count, scroll_offset;
+    int cur_row, cur_col;
+    SDL_Color fg, bg;
+    int has_bg;
+    int esc_state;
+    char csi_buf[128];
+    int csi_len;
+    char utf8_buf[5];
+    int utf8_need, utf8_len;
+    int sel_active, selecting, sel_r0, sel_c0, sel_r1, sel_c1;
+    char label[24];
+} TermTab;
+
+static TermTab *g_tabs[MAX_TABS];
+static int g_tab_count = 0;
+static int g_tab_active = 0;
+
+static int tab_bar_px(void) {
+    return (g_tab_count > 1) ? (TAB_BAR_H * g_dpi_scale) : 0;
+}
+
+static void tab_save(int idx) {
+    if (idx < 0 || idx >= MAX_TABS || !g_tabs[idx]) return;
+    TermTab *t = g_tabs[idx];
+    t->master_fd = g_master_fd;
+    t->child_pid = g_child_pid;
+    memcpy(t->grid, g_grid, sizeof(g_grid));
+    memcpy(t->sb, g_sb, sizeof(g_sb));
+    t->sb_head = g_sb_head; t->sb_count = g_sb_count; t->scroll_offset = g_scroll_offset;
+    t->cur_row = g_cur_row; t->cur_col = g_cur_col;
+    t->fg = g_fg; t->bg = g_bg; t->has_bg = g_has_bg;
+    t->esc_state = g_esc_state;
+    memcpy(t->csi_buf, g_csi_buf, sizeof(g_csi_buf)); t->csi_len = g_csi_len;
+    memcpy(t->utf8_buf, g_utf8_buf, sizeof(g_utf8_buf));
+    t->utf8_need = g_utf8_need; t->utf8_len = g_utf8_len;
+    t->sel_active = g_sel_active; t->selecting = g_selecting;
+    t->sel_r0 = g_sel_r0; t->sel_c0 = g_sel_c0; t->sel_r1 = g_sel_r1; t->sel_c1 = g_sel_c1;
+}
+
+static void tab_load(int idx) {
+    if (idx < 0 || idx >= MAX_TABS || !g_tabs[idx]) return;
+    TermTab *t = g_tabs[idx];
+    g_master_fd = t->master_fd;
+    g_child_pid = t->child_pid;
+    memcpy(g_grid, t->grid, sizeof(g_grid));
+    memcpy(g_sb, t->sb, sizeof(g_sb));
+    g_sb_head = t->sb_head; g_sb_count = t->sb_count; g_scroll_offset = t->scroll_offset;
+    g_cur_row = t->cur_row; g_cur_col = t->cur_col;
+    g_fg = t->fg; g_bg = t->bg; g_has_bg = t->has_bg;
+    g_esc_state = t->esc_state;
+    memcpy(g_csi_buf, t->csi_buf, sizeof(g_csi_buf)); g_csi_len = t->csi_len;
+    memcpy(g_utf8_buf, t->utf8_buf, sizeof(g_utf8_buf));
+    g_utf8_need = t->utf8_need; g_utf8_len = t->utf8_len;
+    g_sel_active = t->sel_active; g_selecting = t->selecting;
+    g_sel_r0 = t->sel_r0; g_sel_c0 = t->sel_c0; g_sel_r1 = t->sel_r1; g_sel_c1 = t->sel_c1;
+}
+
+static int spawn_pty_session(int *out_fd, pid_t *out_pid) {
+    struct winsize ws = { TERM_ROWS, TERM_COLS, 0, 0 };
+    pid_t pid = forkpty(out_fd, NULL, NULL, &ws);
+    if (pid == 0) {
+        const char *sh = getenv("SHELL");
+        if (!sh || !*sh) sh = "/bin/sh";
+        setenv("TERM", "xterm-256color", 1);
+        execl(sh, sh, (char *)NULL);
+        _exit(127);
+    }
+    if (*out_fd >= 0) {
+        int fl = fcntl(*out_fd, F_GETFL, 0);
+        fcntl(*out_fd, F_SETFL, fl | O_NONBLOCK);
+    }
+    *out_pid = pid;
+    return (*out_fd >= 0) ? 0 : -1;
+}
+
+static void tab_switch(int idx) {
+    if (idx < 0 || idx >= g_tab_count || idx == g_tab_active) return;
+    tab_save(g_tab_active);
+    g_tab_active = idx;
+    tab_load(g_tab_active);
+    sync_pty_size();
+    g_dirty = 1;
+}
 
 extern long long wg_fn_ansi256_rgb(long long n);
 extern long long wg_fn_is_emoji_bytes(long long b0, long long b1, long long b2);
@@ -380,22 +471,14 @@ long long wterm_init(const char *title, long long w, long long h) {
     load_font(15);
     SDL_StartTextInput();
 
-    struct winsize ws = { TERM_ROWS, TERM_COLS, 0, 0 };
-    g_child_pid = forkpty(&g_master_fd, NULL, NULL, &ws);
-    if (g_child_pid == 0) {
-        const char *sh = getenv("SHELL");
-        if (!sh || !*sh) sh = "/bin/sh";
-        setenv("TERM", "xterm-256color", 1);
-        execl(sh, sh, (char *)NULL);
-        _exit(127);
-    }
-#if defined(__APPLE__)
-    static int g_menu_ready = 0;
-    if (!g_menu_ready) { g_menu_ready = 1; wterm_setup_macos_menu(); }
-#endif
-    if (g_master_fd >= 0) {
-        int fl = fcntl(g_master_fd, F_GETFL, 0);
-        fcntl(g_master_fd, F_SETFL, fl | O_NONBLOCK);
+    if (spawn_pty_session(&g_master_fd, &g_child_pid) == 0) {
+        g_tabs[0] = (TermTab *)calloc(1, sizeof(TermTab));
+        if (g_tabs[0]) {
+            snprintf(g_tabs[0]->label, sizeof(g_tabs[0]->label), "Tab 1");
+            g_tab_count = 1;
+            g_tab_active = 0;
+            tab_save(0);
+        }
         sync_pty_size();
     }
     SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "1");
@@ -407,7 +490,7 @@ static void sync_pty_size(void) {
     int out_w = 0, out_h = 0;
     SDL_GetRendererOutputSize(g_ren, &out_w, &out_h);
     int cols = (out_w - 2 * PAD_X * g_dpi_scale) / g_cell_w;
-    int rows = (out_h - 2 * PAD_Y * g_dpi_scale) / g_cell_h;
+    int rows = (out_h - tab_bar_px() - 2 * PAD_Y * g_dpi_scale) / g_cell_h;
     if (cols < 20) cols = 20;
     if (cols > TERM_COLS) cols = TERM_COLS;
     if (rows < 5) rows = 5;
@@ -434,6 +517,53 @@ void wterm_action_new_window(void) {
         execlp("wterm", "wterm", (char *)NULL);
         _exit(127);
     }
+}
+
+void wterm_action_new_tab(void) {
+    if (g_tab_count >= MAX_TABS) return;
+    tab_save(g_tab_active);
+    TermTab *t = (TermTab *)calloc(1, sizeof(TermTab));
+    if (!t) return;
+    int fd = -1;
+    pid_t pid = -1;
+    if (spawn_pty_session(&fd, &pid) != 0) { free(t); return; }
+    t->master_fd = fd;
+    t->child_pid = pid;
+    t->fg = DEFAULT_FG;
+    t->bg = DEFAULT_BG;
+    snprintf(t->label, sizeof(t->label), "Tab %d", g_tab_count + 1);
+    g_tabs[g_tab_count] = t;
+    g_tab_active = g_tab_count;
+    g_tab_count++;
+    tab_load(g_tab_active);
+    sync_pty_size();
+    g_dirty = 1;
+}
+
+void wterm_action_close_tab(void) {
+    if (g_tab_count <= 1) { g_quit_req = 1; return; }
+    tab_save(g_tab_active);
+    TermTab *cur = g_tabs[g_tab_active];
+    if (cur) {
+        if (cur->child_pid > 0) kill(cur->child_pid, SIGTERM);
+        if (cur->master_fd >= 0) close(cur->master_fd);
+        free(cur);
+    }
+    for (int i = g_tab_active; i < g_tab_count - 1; i++) g_tabs[i] = g_tabs[i + 1];
+    g_tabs[g_tab_count - 1] = NULL;
+    g_tab_count--;
+    if (g_tab_active >= g_tab_count) g_tab_active = g_tab_count - 1;
+    tab_load(g_tab_active);
+    sync_pty_size();
+    g_dirty = 1;
+}
+
+void wterm_action_prev_tab(void) {
+    if (g_tab_count > 1) tab_switch((g_tab_active - 1 + g_tab_count) % g_tab_count);
+}
+
+void wterm_action_next_tab(void) {
+    if (g_tab_count > 1) tab_switch((g_tab_active + 1) % g_tab_count);
 }
 
 void wterm_action_settings(void) {
@@ -498,8 +628,18 @@ long long wterm_poll(void) {
             sync_pty_size();
         }
         if (ev.type == SDL_MOUSEBUTTONDOWN && ev.button.button == SDL_BUTTON_LEFT) {
-            int col = (ev.button.x * g_dpi_scale - PAD_X * g_dpi_scale) / g_cell_w;
-            int row = (ev.button.y * g_dpi_scale - PAD_Y * g_dpi_scale) / g_cell_h;
+            int tb_h = tab_bar_px();
+            int mx = ev.button.x * g_dpi_scale;
+            int my = ev.button.y * g_dpi_scale;
+            if (tb_h > 0 && my < tb_h && g_win && g_ren) {
+                int out_w = 0;
+                SDL_GetRendererOutputSize(g_ren, &out_w, NULL);
+                int tw = out_w / g_tab_count;
+                if (tw > 0) tab_switch(mx / tw);
+                continue;
+            }
+            int col = (mx - PAD_X * g_dpi_scale) / g_cell_w;
+            int row = (my - tb_h - PAD_Y * g_dpi_scale) / g_cell_h;
             if (col < 0) col = 0; if (col >= TERM_COLS) col = TERM_COLS - 1;
             if (row < 0) row = 0; if (row >= TERM_ROWS) row = TERM_ROWS - 1;
             g_sel_r0 = g_sel_r1 = row; g_sel_c0 = g_sel_c1 = col;
@@ -507,7 +647,7 @@ long long wterm_poll(void) {
         }
         if (ev.type == SDL_MOUSEMOTION && g_selecting) {
             int col = (ev.motion.x * g_dpi_scale - PAD_X * g_dpi_scale) / g_cell_w;
-            int row = (ev.motion.y * g_dpi_scale - PAD_Y * g_dpi_scale) / g_cell_h;
+            int row = (ev.motion.y * g_dpi_scale - tab_bar_px() - PAD_Y * g_dpi_scale) / g_cell_h;
             if (col < 0) col = 0; if (col >= TERM_COLS) col = TERM_COLS - 1;
             if (row < 0) row = 0; if (row >= TERM_ROWS) row = TERM_ROWS - 1;
             g_sel_r1 = row; g_sel_c1 = col;
@@ -528,6 +668,11 @@ long long wterm_poll(void) {
             else if ((m & KMOD_GUI) && k == SDLK_k) wterm_action_clear();
             else if ((m & KMOD_GUI) && k == SDLK_q) return 1;
             else if ((m & KMOD_GUI) && k == SDLK_n) wterm_action_new_window();
+            else if ((m & KMOD_GUI) && k == SDLK_t) wterm_action_new_tab();
+            else if ((m & KMOD_GUI) && k == SDLK_w) wterm_action_close_tab();
+            else if ((m & KMOD_GUI) && (m & KMOD_SHIFT) && k == SDLK_LEFTBRACKET) wterm_action_prev_tab();
+            else if ((m & KMOD_GUI) && (m & KMOD_SHIFT) && k == SDLK_RIGHTBRACKET) wterm_action_next_tab();
+            else if ((m & KMOD_GUI) && k >= SDLK_1 && k <= SDLK_8) tab_switch((int)(k - SDLK_1));
             else if ((m & KMOD_GUI) && k == SDLK_COMMA) wterm_action_settings();
             else if (m & KMOD_CTRL) {
                 g_scroll_offset = 0;
@@ -569,8 +714,41 @@ void wterm_render(void) {
     SDL_RenderClear(g_ren);
 
     if (g_font) {
+        int tb_h = tab_bar_px();
+        if (tb_h > 0) {
+            int out_w = 0;
+            SDL_GetRendererOutputSize(g_ren, &out_w, NULL);
+            SDL_SetRenderDrawColor(g_ren, 15, 23, 20, 255);
+            SDL_Rect bar = { 0, 0, out_w, tb_h };
+            SDL_RenderFillRect(g_ren, &bar);
+            int tw = out_w / g_tab_count;
+            for (int i = 0; i < g_tab_count; i++) {
+                int tx = i * tw;
+                if (i == g_tab_active) {
+                    SDL_SetRenderDrawColor(g_ren, 22, 34, 29, 255);
+                    SDL_Rect tr = { tx, 0, tw, tb_h };
+                    SDL_RenderFillRect(g_ren, &tr);
+                    SDL_SetRenderDrawColor(g_ren, 52, 211, 153, 255);
+                    SDL_Rect ul = { tx, tb_h - 2 * g_dpi_scale, tw, 2 * g_dpi_scale };
+                    SDL_RenderFillRect(g_ren, &ul);
+                }
+                if (g_tabs[i] && g_tabs[i]->label[0]) {
+                    SDL_Color tcol = (i == g_tab_active) ? DEFAULT_FG : (SDL_Color){ 148, 163, 184, 255 };
+                    SDL_Surface *ts = TTF_RenderUTF8_Blended(g_font, g_tabs[i]->label, tcol);
+                    if (ts) {
+                        SDL_Texture *tt = SDL_CreateTextureFromSurface(g_ren, ts);
+                        if (tt) {
+                            SDL_Rect dst = { tx + (tw - ts->w) / 2, (tb_h - ts->h) / 2, ts->w, ts->h };
+                            SDL_RenderCopy(g_ren, tt, NULL, &dst);
+                            SDL_DestroyTexture(tt);
+                        }
+                        SDL_FreeSurface(ts);
+                    }
+                }
+            }
+        }
         int px = PAD_X * g_dpi_scale;
-        int py = PAD_Y * g_dpi_scale;
+        int py = tb_h + PAD_Y * g_dpi_scale;
         int sr0 = g_sel_r0, sc0 = g_sel_c0, sr1 = g_sel_r1, sc1 = g_sel_c1;
         if (sr0 > sr1 || (sr0 == sr1 && sc0 > sc1)) { int t = sr0; sr0 = sr1; sr1 = t; t = sc0; sc0 = sc1; sc1 = t; }
         SDL_SetRenderDrawBlendMode(g_ren, SDL_BLENDMODE_BLEND);
@@ -614,7 +792,7 @@ void wterm_render(void) {
 
     if (g_scroll_offset == 0 && ((SDL_GetTicks() / 500) % 2) == 0) {
         SDL_SetRenderDrawColor(g_ren, CURSOR_FG.r, CURSOR_FG.g, CURSOR_FG.b, 255);
-        SDL_Rect cur = { PAD_X * g_dpi_scale + g_cur_col * g_cell_w, PAD_Y * g_dpi_scale + g_cur_row * g_cell_h, g_cell_w, g_cell_h };
+        SDL_Rect cur = { PAD_X * g_dpi_scale + g_cur_col * g_cell_w, tab_bar_px() + PAD_Y * g_dpi_scale + g_cur_row * g_cell_h, g_cell_w, g_cell_h };
         SDL_RenderFillRect(g_ren, &cur);
     }
     SDL_RenderPresent(g_ren);

@@ -2,6 +2,10 @@
 #import <Cocoa/Cocoa.h>
 
 extern void wterm_action_new_window(void);
+extern void wterm_action_new_tab(void);
+extern void wterm_action_close_tab(void);
+extern void wterm_action_prev_tab(void);
+extern void wterm_action_next_tab(void);
 extern void wterm_action_settings(void);
 extern void wterm_action_copy(void);
 extern void wterm_action_paste(void);
@@ -12,6 +16,10 @@ extern void wterm_action_quit(void);
 
 @interface WtermMenuTarget : NSObject
 - (void)newWindow:(id)sender;
+- (void)newTab:(id)sender;
+- (void)closeTab:(id)sender;
+- (void)prevTab:(id)sender;
+- (void)nextTab:(id)sender;
 - (void)openSettings:(id)sender;
 - (void)copySel:(id)sender;
 - (void)pasteSel:(id)sender;
@@ -23,6 +31,10 @@ extern void wterm_action_quit(void);
 
 @implementation WtermMenuTarget
 - (void)newWindow:(id)sender { (void)sender; wterm_action_new_window(); }
+- (void)newTab:(id)sender { (void)sender; wterm_action_new_tab(); }
+- (void)closeTab:(id)sender { (void)sender; wterm_action_close_tab(); }
+- (void)prevTab:(id)sender { (void)sender; wterm_action_prev_tab(); }
+- (void)nextTab:(id)sender { (void)sender; wterm_action_next_tab(); }
 - (void)openSettings:(id)sender { (void)sender; wterm_action_settings(); }
 - (void)copySel:(id)sender { (void)sender; wterm_action_copy(); }
 - (void)pasteSel:(id)sender { (void)sender; wterm_action_paste(); }
@@ -57,7 +69,11 @@ void wterm_setup_macos_menu(void) {
     NSMenuItem *shellItem = [[NSMenuItem alloc] init];
     NSMenu *shellMenu = [[NSMenu alloc] initWithTitle:@"Shell"];
     [shellMenu addItem:make_item(@"New Window", @selector(newWindow:), @"n")];
-    [shellMenu addItem:make_item(@"New Tab", @selector(newWindow:), @"t")];
+    [shellMenu addItem:make_item(@"New Tab", @selector(newTab:), @"t")];
+    [shellMenu addItem:make_item(@"Close Tab", @selector(closeTab:), @"w")];
+    [shellMenu addItem:[NSMenuItem separatorItem]];
+    [shellMenu addItem:make_item(@"Previous Tab", @selector(prevTab:), @"{")];
+    [shellMenu addItem:make_item(@"Next Tab", @selector(nextTab:), @"}")];
     [shellItem setSubmenu:shellMenu];
     [menubar addItem:shellItem];
 
