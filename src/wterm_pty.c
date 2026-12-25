@@ -371,6 +371,22 @@ long long wterm_poll(void) {
             } else if ((m & KMOD_GUI) && (k == SDLK_EQUALS || k == SDLK_PLUS)) load_font(g_font_size + 1);
             else if ((m & KMOD_GUI) && k == SDLK_MINUS) load_font(g_font_size - 1);
             else if ((m & KMOD_GUI) && k == SDLK_k) term_clear();
+            else if ((m & KMOD_GUI) && k == SDLK_q) return 1;
+            else if ((m & KMOD_GUI) && k == SDLK_n) {
+                if (fork() == 0) {
+                    execlp("wterm", "wterm", (char *)NULL);
+                    _exit(127);
+                }
+            } else if ((m & KMOD_GUI) && k == SDLK_COMMA) {
+                const char *home = getenv("HOME");
+                if (home) {
+                    char cmd[640];
+                    snprintf(cmd, sizeof(cmd),
+                             "mkdir -p '%s/.config/wterm' && ([ -f '%s/.config/wterm/wterm.conf' ] || printf 'font_size=14\\nwidth=1080\\nheight=640\\n' > '%s/.config/wterm/wterm.conf') && open -e '%s/.config/wterm/wterm.conf'",
+                             home, home, home, home);
+                    (void)system(cmd);
+                }
+            }
             else if (m & KMOD_CTRL) {
                 if (k == SDLK_c) send_bytes("\x03", 1);
                 else if (k == SDLK_d) send_bytes("\x04", 1);
