@@ -422,6 +422,15 @@ static void send_bytes(const char *s, size_t n) {
 
 void wterm_action_new_window(void) {
     if (fork() == 0) {
+#if defined(__APPLE__)
+        execlp("open", "open", "-n", "/Applications/wterm.app", (char *)NULL);
+#endif
+        const char *home = getenv("HOME");
+        if (home) {
+            char bin[512];
+            snprintf(bin, sizeof(bin), "%s/.local/bin/wterm", home);
+            execl(bin, "wterm", (char *)NULL);
+        }
         execlp("wterm", "wterm", (char *)NULL);
         _exit(127);
     }
