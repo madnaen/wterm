@@ -254,6 +254,17 @@ static void term_putc(unsigned char c) {
 }
 
 static void sync_pty_size(void);
+void wterm_render(void);
+
+static int resize_watch(void *userdata, SDL_Event *ev) {
+    (void)userdata;
+    if (ev->type == SDL_WINDOWEVENT &&
+        (ev->window.event == SDL_WINDOWEVENT_RESIZED || ev->window.event == SDL_WINDOWEVENT_SIZE_CHANGED)) {
+        sync_pty_size();
+        wterm_render();
+    }
+    return 0;
+}
 
 long long wterm_init(const char *title, long long w, long long h) {
     term_clear();
@@ -282,6 +293,7 @@ long long wterm_init(const char *title, long long w, long long h) {
         fcntl(g_master_fd, F_SETFL, fl | O_NONBLOCK);
         sync_pty_size();
     }
+    SDL_AddEventWatch(resize_watch, NULL);
     return 0;
 }
 
