@@ -119,7 +119,66 @@ static void apply_sgr(const char *params) {
     }
 }
 
+#define GLYPH_CACHE_CAP 512
+
+typedef struct {
+    char utf8[5];
+    Uint32 fg_key;
+    SDL_Texture *tex;
+    int w;
+    int h;
+    int used;
+} GlyphCache;
+
+static GlyphCache g_cache[GLYPH_CACHE_CAP];
+
+static void cache_clear(void) {
+    for (int i = 0; i < GLYPH_CACHE_CAP; i++) {
+        if (g_cache[i].tex) SDL_DestroyTexture(g_cache[i].tex);
+        g_cache[i].tex = NULL;
+        g_cache[i].used = 0;
+    }
+}
+
+static GlyphCache *cache_get(const char *utf8, SDL_Color fg, int is_emoji) {
+    Uint32 key = is_emoji ? 0xFFFFFFFFu : (((Uint32)fg.r << 16) | ((Uint32)fg.g << 8) | (Uint32)fg.b);
+    unsigned h = 2166136261u;
+    for (const char *p = utf8; *p; p++) { h ^= (unsigned char)*p; h *= 16777619u; }
+    h ^= key;
+    int idx = (int)(h % GLYPH_CACHE_CAP);
+    for (int probe = 0; probe < 16; probe++) {
+        GlyphCache *e = &g_cache[(idx + probe) % GLYPH_CACHE_CAP];
+        if (!e->used) {
+            SDL_Texture *tex = NULL;
+            int w = 0, ht = 0;
+#if defined(__APPLE__)
+            if (is_emoji) {
+                int esz = g_cell_h;
+                unsigned char *rgba = wterm_render_emoji_rgba(utf8, esz);
+                if (rgba) {
+                    SDL_Surface *es = SDL_CreateRGBSurfaceFrom(rgba, esz, esz, 32, esz * 4,
+                                                               0x000000FF, 0x0000FF00, 0x00FF0000, 0xFF000000);
+                    if (es) { tex = SDL_CreateTextureFromSurface(g_ren, es); w = esz; ht = esz; SDL_FreeSurface(es); }
+                    free(rgba);
+                }
+            }
+#endif
+            if (!tex && g_font) {
+                SDL_Surface *surf = TTF_RenderUTF8_Blended(g_font, utf8, fg);
+                if (surf) { tex = SDL_CreateTextureFromSurface(g_ren, surf); w = surf->w; ht = surf->h; SDL_FreeSurface(surf); }
+            }
+            if (!tex) return NULL;
+            strncpy(e->utf8, utf8, 4); e->utf8[4] = '\0';
+            e->fg_key = key; e->tex = tex; e->w = w; e->h = ht; e->used = 1;
+            return e;
+        }
+        if (e->fg_key == key && strcmp(e->utf8, utf8) == 0) return e;
+    }
+    return NULL;
+}
+
 static void load_font(int size) {
+    cache_clear();
     if (size < 10) size = 10;
     if (size > 28) size = 28;
     g_font_size = size;
@@ -430,36 +489,14 @@ void wterm_render(void) {
                     SDL_RenderFillRect(g_ren, &bg_rc);
                 }
                 if (cell->utf8[0] == ' ' && cell->utf8[1] == '\0') continue;
-#if defined(__APPLE__)
-                if ((unsigned char)cell->utf8[0] >= 0xF0) {
-                    int esz = g_cell_h;
-                    unsigned char *rgba = wterm_render_emoji_rgba(cell->utf8, esz);
-                    if (rgba) {
-                        SDL_Surface *es = SDL_CreateRGBSurfaceFrom(rgba, esz, esz, 32, esz * 4,
-                                                                   0x000000FF, 0x0000FF00, 0x00FF0000, 0xFF000000);
-                        if (es) {
-                            SDL_Texture *et = SDL_CreateTextureFromSurface(g_ren, es);
-                            if (et) {
-                                SDL_Rect dst = { x, y, esz, esz };
-                                SDL_RenderCopy(g_ren, et, NULL, &dst);
-                                SDL_DestroyTexture(et);
-                            }
-                            SDL_FreeSurface(es);
-                        }
-                        free(rgba);
-                        continue;
-                    }
+                int is_emoji = ((unsigned char)cell->utf8[0] >= 0xF0);
+                GlyphCache *gc = cache_get(cell->utf8, cell->fg, is_emoji);
+                if (gc && gc->tex) {
+                    SDL_Rect dst = is_emoji
+                        ? (SDL_Rect){ x, y, gc->w, gc->h }
+                        : (SDL_Rect){ x, y + (g_cell_h - gc->h) / 2, gc->w, gc->h };
+                    SDL_RenderCopy(g_ren, gc->tex, NULL, &dst);
                 }
-#endif
-                SDL_Surface *surf = TTF_RenderUTF8_Blended(g_font, cell->utf8, cell->fg);
-                if (!surf) continue;
-                SDL_Texture *tex = SDL_CreateTextureFromSurface(g_ren, surf);
-                if (tex) {
-                    SDL_Rect dst = { x, y + (g_cell_h - surf->h) / 2, surf->w, surf->h };
-                    SDL_RenderCopy(g_ren, tex, NULL, &dst);
-                    SDL_DestroyTexture(tex);
-                }
-                SDL_FreeSurface(surf);
             }
         }
     }
@@ -475,6 +512,7 @@ void wterm_render(void) {
 void wterm_sleep(long long ms) { SDL_Delay((Uint32)ms); }
 
 void wterm_close(void) {
+    cache_clear();
     if (g_child_pid > 0) kill(g_child_pid, SIGTERM);
     if (g_master_fd >= 0) close(g_master_fd);
     if (g_font) TTF_CloseFont(g_font);
