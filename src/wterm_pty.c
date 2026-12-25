@@ -182,6 +182,26 @@ static void term_putc(unsigned char c) {
             g_csi_buf[g_csi_len] = '\0';
             if (c == 'm') apply_sgr(g_csi_buf);
             else if (c == 'J') term_clear();
+            else if (c == 'C') {
+                int n = atoi(g_csi_buf); if (n < 1) n = 1;
+                g_cur_col += n;
+                if (g_cur_col >= TERM_COLS) g_cur_col = TERM_COLS - 1;
+            } else if (c == 'D') {
+                int n = atoi(g_csi_buf); if (n < 1) n = 1;
+                g_cur_col -= n;
+                if (g_cur_col < 0) g_cur_col = 0;
+            } else if (c == 'G') {
+                int col = atoi(g_csi_buf); if (col < 1) col = 1;
+                g_cur_col = col - 1;
+                if (g_cur_col >= TERM_COLS) g_cur_col = TERM_COLS - 1;
+            } else if (c == 'H' || c == 'f') {
+                int row = 1, col = 1;
+                sscanf(g_csi_buf, "%d;%d", &row, &col);
+                g_cur_row = (row < 1 ? 0 : row - 1);
+                g_cur_col = (col < 1 ? 0 : col - 1);
+                if (g_cur_row >= TERM_ROWS) g_cur_row = TERM_ROWS - 1;
+                if (g_cur_col >= TERM_COLS) g_cur_col = TERM_COLS - 1;
+            }
             g_esc_state = 0;
         } else if (g_csi_len < 126) {
             g_csi_buf[g_csi_len++] = (char)c;
