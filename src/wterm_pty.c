@@ -10,6 +10,7 @@
 #include <sys/ioctl.h>
 #if defined(__APPLE__)
 #include <util.h>
+extern unsigned char *wterm_render_emoji_rgba(const char *utf8, int size);
 #else
 #include <pty.h>
 #endif
@@ -375,6 +376,27 @@ void wterm_render(void) {
                     SDL_RenderFillRect(g_ren, &bg_rc);
                 }
                 if (cell->utf8[0] == ' ' && cell->utf8[1] == '\0') continue;
+#if defined(__APPLE__)
+                if ((unsigned char)cell->utf8[0] >= 0xF0) {
+                    int esz = g_cell_h;
+                    unsigned char *rgba = wterm_render_emoji_rgba(cell->utf8, esz);
+                    if (rgba) {
+                        SDL_Surface *es = SDL_CreateRGBSurfaceFrom(rgba, esz, esz, 32, esz * 4,
+                                                                   0x000000FF, 0x0000FF00, 0x00FF0000, 0xFF000000);
+                        if (es) {
+                            SDL_Texture *et = SDL_CreateTextureFromSurface(g_ren, es);
+                            if (et) {
+                                SDL_Rect dst = { x, y, esz, esz };
+                                SDL_RenderCopy(g_ren, et, NULL, &dst);
+                                SDL_DestroyTexture(et);
+                            }
+                            SDL_FreeSurface(es);
+                        }
+                        free(rgba);
+                        continue;
+                    }
+                }
+#endif
                 SDL_Surface *surf = TTF_RenderUTF8_Blended(g_font, cell->utf8, cell->fg);
                 if (!surf) continue;
                 SDL_Texture *tex = SDL_CreateTextureFromSurface(g_ren, surf);
