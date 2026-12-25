@@ -253,6 +253,8 @@ static void term_putc(unsigned char c) {
     }
 }
 
+static void sync_pty_size(void);
+
 long long wterm_init(const char *title, long long w, long long h) {
     term_clear();
     if (SDL_Init(SDL_INIT_VIDEO) != 0) return 1;
@@ -278,8 +280,23 @@ long long wterm_init(const char *title, long long w, long long h) {
     if (g_master_fd >= 0) {
         int fl = fcntl(g_master_fd, F_GETFL, 0);
         fcntl(g_master_fd, F_SETFL, fl | O_NONBLOCK);
+        sync_pty_size();
     }
     return 0;
+}
+
+static void sync_pty_size(void) {
+    if (!g_win || !g_ren || g_master_fd < 0 || g_cell_w <= 0 || g_cell_h <= 0) return;
+    int out_w = 0, out_h = 0;
+    SDL_GetRendererOutputSize(g_ren, &out_w, &out_h);
+    int cols = (out_w - 2 * PAD_X * g_dpi_scale) / g_cell_w;
+    int rows = (out_h - 2 * PAD_Y * g_dpi_scale) / g_cell_h;
+    if (cols < 20) cols = 20;
+    if (cols > TERM_COLS) cols = TERM_COLS;
+    if (rows < 5) rows = 5;
+    if (rows > TERM_ROWS) rows = TERM_ROWS;
+    struct winsize ws = { (unsigned short)rows, (unsigned short)cols, 0, 0 };
+    ioctl(g_master_fd, TIOCSWINSZ, &ws);
 }
 
 static void send_bytes(const char *s, size_t n) {
@@ -290,6 +307,9 @@ long long wterm_poll(void) {
     SDL_Event ev;
     while (SDL_PollEvent(&ev)) {
         if (ev.type == SDL_QUIT) return 1;
+        if (ev.type == SDL_WINDOWEVENT && ev.window.event == SDL_WINDOWEVENT_SIZE_CHANGED) {
+            sync_pty_size();
+        }
         if (ev.type == SDL_TEXTINPUT) send_bytes(ev.text.text, strlen(ev.text.text));
         if (ev.type == SDL_KEYDOWN) {
             SDL_Keycode k = ev.key.keysym.sym;
