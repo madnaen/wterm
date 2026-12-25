@@ -19,9 +19,9 @@ fn apply_karawang_theme() {
 }
 
 fn main() {
-    let win_w: i64 = 960
-    let win_h: i64 = 560
-    let font_pt: i64 = 15
+    let win_w: i64 = 1080
+    let win_h: i64 = 640
+    let font_pt: i64 = 14
     let frame_ms: i64 = 16
 
     apply_karawang_theme()
