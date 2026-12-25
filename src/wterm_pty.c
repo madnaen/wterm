@@ -1,9 +1,10 @@
-// Modern GPU-accelerated terminal backend for wterm (Pure Wang + SDL2 + SDL2_ttf + POSIX forkpty)
+// Modern GPU-accelerated terminal backend for wterm (Pure Wang + SDL2 + SDL2_ttf + POSIX forkpty + ANSI SGR colors)
 #include <SDL2/SDL.h>
 #include <SDL2/SDL_ttf.h>
 #include <fcntl.h>
 #include <stdlib.h>
 #include <string.h>
+#include <stdio.h>
 #include <unistd.h>
 #include <signal.h>
 #include <sys/ioctl.h>
@@ -18,6 +19,16 @@
 #define PAD_X 14
 #define PAD_Y 12
 
+typedef struct {
+    char utf8[5];
+    SDL_Color fg;
+    SDL_Color bg;
+    int has_bg;
+} Cell;
+
+static const SDL_Color DEFAULT_FG = { 230, 242, 236, 255 };
+static const SDL_Color DEFAULT_BG = { 9, 14, 12, 255 };
+
 static SDL_Window *g_win = NULL;
 static SDL_Renderer *g_ren = NULL;
 static TTF_Font *g_font = NULL;
@@ -28,10 +39,70 @@ static int g_cell_h = 34;
 static int g_master_fd = -1;
 static pid_t g_child_pid = -1;
 
-static char g_lines[TERM_ROWS][TERM_COLS + 1];
+static Cell g_grid[TERM_ROWS][TERM_COLS];
 static int g_cur_row = 0;
 static int g_cur_col = 0;
+static SDL_Color g_fg;
+static SDL_Color g_bg;
+static int g_has_bg = 0;
+
 static int g_esc_state = 0; // 0=normal, 1=ESC, 2=CSI, 3=OSC
+static char g_csi_buf[128];
+static int g_csi_len = 0;
+static char g_utf8_buf[5];
+static int g_utf8_need = 0;
+static int g_utf8_len = 0;
+
+static SDL_Color ansi256(int n) {
+    static const uint8_t base16[16][3] = {
+        {15,23,20},{248,113,113},{52,211,153},{251,191,36},
+        {96,165,250},{192,132,252},{45,212,191},{226,232,240},
+        {71,85,105},{252,165,165},{110,231,183},{253,224,71},
+        {147,197,253},{216,180,254},{94,234,212},{248,250,252}
+    };
+    SDL_Color c = { 230, 242, 236, 255 };
+    if (n >= 0 && n < 16) { c.r = base16[n][0]; c.g = base16[n][1]; c.b = base16[n][2]; }
+    else if (n >= 16 && n < 232) {
+        int v = n - 16;
+        int r = v / 36, g = (v / 6) % 6, b = v % 6;
+        c.r = (Uint8)(r ? r * 40 + 55 : 0);
+        c.g = (Uint8)(g ? g * 40 + 55 : 0);
+        c.b = (Uint8)(b ? b * 40 + 55 : 0);
+    } else if (n >= 232 && n < 256) {
+        Uint8 g = (Uint8)(8 + (n - 232) * 10);
+        c.r = c.g = c.b = g;
+    }
+    return c;
+}
+
+static void apply_sgr(const char *params) {
+    if (!params[0]) { g_fg = DEFAULT_FG; g_bg = DEFAULT_BG; g_has_bg = 0; return; }
+    int vals[32]; int nv = 0;
+    const char *p = params;
+    while (*p && nv < 32) {
+        int v = 0;
+        while (*p >= '0' && *p <= '9') { v = v * 10 + (*p - '0'); p++; }
+        vals[nv++] = v;
+        if (*p == ';') p++; else break;
+    }
+    for (int i = 0; i < nv; i++) {
+        int v = vals[i];
+        if (v == 0) { g_fg = DEFAULT_FG; g_bg = DEFAULT_BG; g_has_bg = 0; }
+        else if (v == 39) g_fg = DEFAULT_FG;
+        else if (v == 49) { g_bg = DEFAULT_BG; g_has_bg = 0; }
+        else if (v >= 30 && v <= 37) g_fg = ansi256(v - 30);
+        else if (v >= 90 && v <= 97) g_fg = ansi256(v - 90 + 8);
+        else if (v >= 40 && v <= 47) { g_bg = ansi256(v - 40); g_has_bg = 1; }
+        else if (v >= 100 && v <= 107) { g_bg = ansi256(v - 100 + 8); g_has_bg = 1; }
+        else if (v == 38 && i + 2 < nv && vals[i + 1] == 5) { g_fg = ansi256(vals[i + 2]); i += 2; }
+        else if (v == 48 && i + 2 < nv && vals[i + 1] == 5) { g_bg = ansi256(vals[i + 2]); g_has_bg = 1; i += 2; }
+        else if (v == 38 && i + 4 < nv && vals[i + 1] == 2) {
+            g_fg.r = (Uint8)vals[i + 2]; g_fg.g = (Uint8)vals[i + 3]; g_fg.b = (Uint8)vals[i + 4]; g_fg.a = 255; i += 4;
+        } else if (v == 48 && i + 4 < nv && vals[i + 1] == 2) {
+            g_bg.r = (Uint8)vals[i + 2]; g_bg.g = (Uint8)vals[i + 3]; g_bg.b = (Uint8)vals[i + 4]; g_bg.a = 255; g_has_bg = 1; i += 4;
+        }
+    }
+}
 
 static void load_font(int size) {
     if (size < 10) size = 10;
@@ -72,28 +143,48 @@ static void load_font(int size) {
 }
 
 static void term_clear(void) {
-    memset(g_lines, 0, sizeof(g_lines));
+    memset(g_grid, 0, sizeof(g_grid));
     g_cur_row = 0;
     g_cur_col = 0;
+    g_fg = DEFAULT_FG;
+    g_bg = DEFAULT_BG;
+    g_has_bg = 0;
 }
 
 static void term_scroll(void) {
-    for (int r = 1; r < TERM_ROWS; r++) memcpy(g_lines[r - 1], g_lines[r], TERM_COLS + 1);
-    memset(g_lines[TERM_ROWS - 1], 0, TERM_COLS + 1);
+    for (int r = 1; r < TERM_ROWS; r++) memcpy(g_grid[r - 1], g_grid[r], sizeof(g_grid[0]));
+    memset(g_grid[TERM_ROWS - 1], 0, sizeof(g_grid[0]));
     g_cur_row = TERM_ROWS - 1;
+}
+
+static void put_utf8_cell(const char *u) {
+    if (g_cur_col >= TERM_COLS) {
+        g_cur_col = 0;
+        if (++g_cur_row >= TERM_ROWS) term_scroll();
+    }
+    Cell *cell = &g_grid[g_cur_row][g_cur_col++];
+    strncpy(cell->utf8, u, 4);
+    cell->utf8[4] = '\0';
+    cell->fg = g_fg;
+    cell->bg = g_bg;
+    cell->has_bg = g_has_bg;
 }
 
 static void term_putc(unsigned char c) {
     if (g_esc_state == 1) {
-        if (c == '[') { g_esc_state = 2; return; }
+        if (c == '[') { g_esc_state = 2; g_csi_len = 0; g_csi_buf[0] = '\0'; return; }
         if (c == ']') { g_esc_state = 3; return; }
         g_esc_state = 0;
         return;
     }
     if (g_esc_state == 2) {
         if (c >= 0x40 && c <= 0x7E) {
-            if (c == 'J') term_clear();
+            g_csi_buf[g_csi_len] = '\0';
+            if (c == 'm') apply_sgr(g_csi_buf);
+            else if (c == 'J') term_clear();
             g_esc_state = 0;
+        } else if (g_csi_len < 126) {
+            g_csi_buf[g_csi_len++] = (char)c;
         }
         return;
     }
@@ -109,24 +200,37 @@ static void term_putc(unsigned char c) {
         return;
     }
     if (c == '\b' || c == 127) {
-        if (g_cur_col > 0) g_lines[g_cur_row][--g_cur_col] = '\0';
+        if (g_cur_col > 0) g_grid[g_cur_row][--g_cur_col].utf8[0] = '\0';
         return;
     }
     if (c == '\t') {
         int next = (g_cur_col + 4) & ~3;
-        while (g_cur_col < next && g_cur_col < TERM_COLS) {
-            g_lines[g_cur_row][g_cur_col++] = ' ';
-        }
-        g_lines[g_cur_row][g_cur_col] = '\0';
+        while (g_cur_col < next && g_cur_col < TERM_COLS) put_utf8_cell(" ");
         return;
     }
     if (c < 32) return;
-    if (g_cur_col >= TERM_COLS) {
-        g_cur_col = 0;
-        if (++g_cur_row >= TERM_ROWS) term_scroll();
+    if (c < 0x80) {
+        char u[2] = { (char)c, '\0' };
+        put_utf8_cell(u);
+        return;
     }
-    g_lines[g_cur_row][g_cur_col++] = (char)c;
-    g_lines[g_cur_row][g_cur_col] = '\0';
+    if (g_utf8_need == 0) {
+        if ((c & 0xE0) == 0xC0) g_utf8_need = 2;
+        else if ((c & 0xF0) == 0xE0) g_utf8_need = 3;
+        else if ((c & 0xF8) == 0xF0) g_utf8_need = 4;
+        else return;
+        g_utf8_buf[0] = (char)c;
+        g_utf8_len = 1;
+    } else if ((c & 0xC0) == 0x80 && g_utf8_len < 4) {
+        g_utf8_buf[g_utf8_len++] = (char)c;
+        if (g_utf8_len >= g_utf8_need) {
+            g_utf8_buf[g_utf8_len] = '\0';
+            put_utf8_cell(g_utf8_buf);
+            g_utf8_need = 0; g_utf8_len = 0;
+        }
+    } else {
+        g_utf8_need = 0; g_utf8_len = 0;
+    }
 }
 
 long long wterm_init(const char *title, long long w, long long h) {
@@ -166,22 +270,17 @@ long long wterm_poll(void) {
     SDL_Event ev;
     while (SDL_PollEvent(&ev)) {
         if (ev.type == SDL_QUIT) return 1;
-        if (ev.type == SDL_TEXTINPUT) {
-            send_bytes(ev.text.text, strlen(ev.text.text));
-        }
+        if (ev.type == SDL_TEXTINPUT) send_bytes(ev.text.text, strlen(ev.text.text));
         if (ev.type == SDL_KEYDOWN) {
             SDL_Keycode k = ev.key.keysym.sym;
             SDL_Keymod m = ev.key.keysym.mod;
             if ((m & KMOD_GUI) && k == SDLK_v) {
                 char *cb = SDL_GetClipboardText();
                 if (cb) { send_bytes(cb, strlen(cb)); SDL_free(cb); }
-            } else if ((m & KMOD_GUI) && (k == SDLK_EQUALS || k == SDLK_PLUS)) {
-                load_font(g_font_size + 1);
-            } else if ((m & KMOD_GUI) && k == SDLK_MINUS) {
-                load_font(g_font_size - 1);
-            } else if ((m & KMOD_GUI) && k == SDLK_k) {
-                term_clear();
-            } else if (m & KMOD_CTRL) {
+            } else if ((m & KMOD_GUI) && (k == SDLK_EQUALS || k == SDLK_PLUS)) load_font(g_font_size + 1);
+            else if ((m & KMOD_GUI) && k == SDLK_MINUS) load_font(g_font_size - 1);
+            else if ((m & KMOD_GUI) && k == SDLK_k) term_clear();
+            else if (m & KMOD_CTRL) {
                 if (k == SDLK_c) send_bytes("\x03", 1);
                 else if (k == SDLK_d) send_bytes("\x04", 1);
                 else if (k == SDLK_l) { term_clear(); send_bytes("\x0c", 1); }
@@ -206,33 +305,42 @@ long long wterm_poll(void) {
 
 void wterm_render(void) {
     if (!g_ren) return;
-    // Clean KarawangDev obsidian background (#090E0C)
-    SDL_SetRenderDrawColor(g_ren, 9, 14, 12, 255);
+    SDL_SetRenderDrawColor(g_ren, DEFAULT_BG.r, DEFAULT_BG.g, DEFAULT_BG.b, 255);
     SDL_RenderClear(g_ren);
 
     if (g_font) {
-        SDL_Color fg = { 230, 242, 236, 255 };
+        int px = PAD_X * g_dpi_scale;
+        int py = PAD_Y * g_dpi_scale;
         for (int r = 0; r < TERM_ROWS; r++) {
-            if (!g_lines[r][0]) continue;
-            SDL_Surface *surf = TTF_RenderUTF8_Blended(g_font, g_lines[r], fg);
-            if (!surf) continue;
-            SDL_Texture *tex = SDL_CreateTextureFromSurface(g_ren, surf);
-            if (tex) {
-                SDL_Rect dst = { PAD_X * g_dpi_scale, PAD_Y * g_dpi_scale + r * g_cell_h, surf->w, surf->h };
-                SDL_RenderCopy(g_ren, tex, NULL, &dst);
-                SDL_DestroyTexture(tex);
+            for (int c = 0; c < TERM_COLS; c++) {
+                Cell *cell = &g_grid[r][c];
+                if (!cell->utf8[0]) continue;
+                int x = px + c * g_cell_w;
+                int y = py + r * g_cell_h;
+                if (cell->has_bg) {
+                    SDL_SetRenderDrawColor(g_ren, cell->bg.r, cell->bg.g, cell->bg.b, 255);
+                    SDL_Rect bg_rc = { x, y, g_cell_w, g_cell_h };
+                    SDL_RenderFillRect(g_ren, &bg_rc);
+                }
+                if (cell->utf8[0] == ' ' && cell->utf8[1] == '\0') continue;
+                SDL_Surface *surf = TTF_RenderUTF8_Blended(g_font, cell->utf8, cell->fg);
+                if (!surf) continue;
+                SDL_Texture *tex = SDL_CreateTextureFromSurface(g_ren, surf);
+                if (tex) {
+                    SDL_Rect dst = { x, y, surf->w, surf->h };
+                    SDL_RenderCopy(g_ren, tex, NULL, &dst);
+                    SDL_DestroyTexture(tex);
+                }
+                SDL_FreeSurface(surf);
             }
-            SDL_FreeSurface(surf);
         }
     }
 
-    // Blinking emerald cursor (#34D399)
     if (((SDL_GetTicks() / 500) % 2) == 0) {
         SDL_SetRenderDrawColor(g_ren, 52, 211, 153, 255);
         SDL_Rect cur = { PAD_X * g_dpi_scale + g_cur_col * g_cell_w, PAD_Y * g_dpi_scale + g_cur_row * g_cell_h, g_cell_w, g_cell_h };
         SDL_RenderFillRect(g_ren, &cur);
     }
-
     SDL_RenderPresent(g_ren);
 }
 
