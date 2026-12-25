@@ -21,9 +21,10 @@
 static SDL_Window *g_win = NULL;
 static SDL_Renderer *g_ren = NULL;
 static TTF_Font *g_font = NULL;
-static int g_font_size = 14;
-static int g_cell_w = 8;
-static int g_cell_h = 18;
+static int g_font_size = 15;
+static int g_dpi_scale = 1;
+static int g_cell_w = 16;
+static int g_cell_h = 34;
 static int g_master_fd = -1;
 static pid_t g_child_pid = -1;
 
@@ -37,7 +38,20 @@ static void load_font(int size) {
     if (size > 28) size = 28;
     g_font_size = size;
     if (g_font) TTF_CloseFont(g_font);
+    int win_w = 1, out_w = 1;
+    if (g_win && g_ren) {
+        SDL_GetWindowSize(g_win, &win_w, NULL);
+        SDL_GetRendererOutputSize(g_ren, &out_w, NULL);
+    }
+    g_dpi_scale = (win_w > 0 && out_w > win_w) ? (out_w / win_w) : 1;
+    if (g_dpi_scale < 1) g_dpi_scale = 1;
+    int px_size = g_font_size * g_dpi_scale;
+
+    char nerd_path[512];
+    const char *home = getenv("HOME");
+    snprintf(nerd_path, sizeof(nerd_path), "%s/Library/Fonts/HackNerdFontMono-Regular.ttf", home ? home : "");
     const char *candidates[] = {
+        nerd_path,
         "/System/Library/Fonts/Menlo.ttc",
         "/System/Library/Fonts/SFNSMono.ttf",
         "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
@@ -45,15 +59,15 @@ static void load_font(int size) {
     };
     g_font = NULL;
     for (int i = 0; candidates[i]; i++) {
-        g_font = TTF_OpenFont(candidates[i], g_font_size);
+        g_font = TTF_OpenFont(candidates[i], px_size);
         if (g_font) break;
     }
     if (g_font) {
         int adv = 0;
         TTF_GlyphMetrics(g_font, 'M', NULL, NULL, NULL, NULL, &adv);
-        g_cell_w = adv > 0 ? adv : (g_font_size * 6) / 10;
+        g_cell_w = adv > 0 ? adv : (px_size * 6) / 10;
         g_cell_h = TTF_FontLineSkip(g_font);
-        if (g_cell_h < g_font_size + 2) g_cell_h = g_font_size + 4;
+        if (g_cell_h < px_size + 2) g_cell_h = px_size + 4;
     }
 }
 
@@ -125,7 +139,7 @@ long long wterm_init(const char *title, long long w, long long h) {
     if (!g_win) return 3;
     g_ren = SDL_CreateRenderer(g_win, -1, SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC);
     if (!g_ren) g_ren = SDL_CreateRenderer(g_win, -1, SDL_RENDERER_SOFTWARE);
-    load_font(14);
+    load_font(15);
     SDL_StartTextInput();
 
     struct winsize ws = { TERM_ROWS, TERM_COLS, 0, 0 };
@@ -204,7 +218,7 @@ void wterm_render(void) {
             if (!surf) continue;
             SDL_Texture *tex = SDL_CreateTextureFromSurface(g_ren, surf);
             if (tex) {
-                SDL_Rect dst = { PAD_X, PAD_Y + r * g_cell_h, surf->w, surf->h };
+                SDL_Rect dst = { PAD_X * g_dpi_scale, PAD_Y * g_dpi_scale + r * g_cell_h, surf->w, surf->h };
                 SDL_RenderCopy(g_ren, tex, NULL, &dst);
                 SDL_DestroyTexture(tex);
             }
@@ -215,7 +229,7 @@ void wterm_render(void) {
     // Blinking emerald cursor (#34D399)
     if (((SDL_GetTicks() / 500) % 2) == 0) {
         SDL_SetRenderDrawColor(g_ren, 52, 211, 153, 255);
-        SDL_Rect cur = { PAD_X + g_cur_col * g_cell_w, PAD_Y + g_cur_row * g_cell_h, g_cell_w, g_cell_h };
+        SDL_Rect cur = { PAD_X * g_dpi_scale + g_cur_col * g_cell_w, PAD_Y * g_dpi_scale + g_cur_row * g_cell_h, g_cell_w, g_cell_h };
         SDL_RenderFillRect(g_ren, &cur);
     }
 
