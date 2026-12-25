@@ -1,18 +1,39 @@
-// wterm — minimal GPU-accelerated terminal emulator driven by pure Wang!
+// wterm — GPU-accelerated terminal emulator configured & driven by pure Wang!
 extern fn wterm_init(title: str, w: i64, h: i64) -> i64
+extern fn wterm_set_bg(r: i64, g: i64, b: i64)
+extern fn wterm_set_fg(r: i64, g: i64, b: i64)
+extern fn wterm_set_cursor(r: i64, g: i64, b: i64)
+extern fn wterm_set_font_size(sz: i64)
 extern fn wterm_poll() -> i64
 extern fn wterm_render()
 extern fn wterm_sleep(ms: i64)
 extern fn wterm_close()
 
+fn apply_karawang_theme() {
+    // Obsidian-emerald background (#090E0C)
+    wterm_set_bg(9, 14, 12)
+    // Soft mint-white foreground (#E6F2EC)
+    wterm_set_fg(230, 242, 236)
+    // Emerald cursor (#34D399)
+    wterm_set_cursor(52, 211, 153)
+}
+
 fn main() {
-    if wterm_init("wterm — Wang GPU Terminal", 960, 560) != 0 {
+    let win_w: i64 = 960
+    let win_h: i64 = 560
+    let font_pt: i64 = 15
+    let frame_ms: i64 = 16
+
+    apply_karawang_theme()
+    if wterm_init("wterm — Wang GPU Terminal", win_w, win_h) != 0 {
         print("wterm_init failed")
         return
     }
+    wterm_set_font_size(font_pt)
+
     while wterm_poll() == 0 {
         wterm_render()
-        wterm_sleep(16)
+        wterm_sleep(frame_ms)
     }
     wterm_close()
 }

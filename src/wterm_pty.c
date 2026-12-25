@@ -27,8 +27,22 @@ typedef struct {
     int has_bg;
 } Cell;
 
-static const SDL_Color DEFAULT_FG = { 230, 242, 236, 255 };
-static const SDL_Color DEFAULT_BG = { 9, 14, 12, 255 };
+static SDL_Color DEFAULT_FG = { 230, 242, 236, 255 };
+static SDL_Color DEFAULT_BG = { 9, 14, 12, 255 };
+static SDL_Color CURSOR_FG  = { 52, 211, 153, 255 };
+
+void wterm_set_bg(long long r, long long g, long long b) {
+    DEFAULT_BG.r = (Uint8)r; DEFAULT_BG.g = (Uint8)g; DEFAULT_BG.b = (Uint8)b;
+}
+void wterm_set_fg(long long r, long long g, long long b) {
+    DEFAULT_FG.r = (Uint8)r; DEFAULT_FG.g = (Uint8)g; DEFAULT_FG.b = (Uint8)b;
+}
+void wterm_set_cursor(long long r, long long g, long long b) {
+    CURSOR_FG.r = (Uint8)r; CURSOR_FG.g = (Uint8)g; CURSOR_FG.b = (Uint8)b;
+}
+static void load_font(int size);
+static void sync_pty_size(void);
+void wterm_set_font_size(long long sz) { load_font((int)sz); sync_pty_size(); }
 
 static SDL_Window *g_win = NULL;
 static SDL_Renderer *g_ren = NULL;
@@ -435,7 +449,7 @@ void wterm_render(void) {
     }
 
     if (((SDL_GetTicks() / 500) % 2) == 0) {
-        SDL_SetRenderDrawColor(g_ren, 52, 211, 153, 255);
+        SDL_SetRenderDrawColor(g_ren, CURSOR_FG.r, CURSOR_FG.g, CURSOR_FG.b, 255);
         SDL_Rect cur = { PAD_X * g_dpi_scale + g_cur_col * g_cell_w, PAD_Y * g_dpi_scale + g_cur_row * g_cell_h, g_cell_w, g_cell_h };
         SDL_RenderFillRect(g_ren, &cur);
     }
