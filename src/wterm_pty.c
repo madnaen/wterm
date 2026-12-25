@@ -79,25 +79,12 @@ static char g_utf8_buf[5];
 static int g_utf8_need = 0;
 static int g_utf8_len = 0;
 
+extern long long wg_fn_ansi256_rgb(long long n);
+extern long long wg_fn_is_emoji_bytes(long long b0, long long b1, long long b2);
+
 static SDL_Color ansi256(int n) {
-    static const uint8_t base16[16][3] = {
-        {15,23,20},{248,113,113},{52,211,153},{251,191,36},
-        {96,165,250},{192,132,252},{45,212,191},{226,232,240},
-        {71,85,105},{252,165,165},{110,231,183},{253,224,71},
-        {147,197,253},{216,180,254},{94,234,212},{248,250,252}
-    };
-    SDL_Color c = { 230, 242, 236, 255 };
-    if (n >= 0 && n < 16) { c.r = base16[n][0]; c.g = base16[n][1]; c.b = base16[n][2]; }
-    else if (n >= 16 && n < 232) {
-        int v = n - 16;
-        int r = v / 36, g = (v / 6) % 6, b = v % 6;
-        c.r = (Uint8)(r ? r * 40 + 55 : 0);
-        c.g = (Uint8)(g ? g * 40 + 55 : 0);
-        c.b = (Uint8)(b ? b * 40 + 55 : 0);
-    } else if (n >= 232 && n < 256) {
-        Uint8 g = (Uint8)(8 + (n - 232) * 10);
-        c.r = c.g = c.b = g;
-    }
+    long long rgb = wg_fn_ansi256_rgb((long long)n);
+    SDL_Color c = { (Uint8)((rgb >> 16) & 0xFF), (Uint8)((rgb >> 8) & 0xFF), (Uint8)(rgb & 0xFF), 255 };
     return c;
 }
 
@@ -248,16 +235,7 @@ static void term_scroll(void) {
 }
 
 static int is_emoji_utf8(const char *u) {
-    unsigned char b0 = (unsigned char)u[0];
-    if (b0 >= 0xF0) return 1;
-    if (b0 == 0xE2) {
-        unsigned char b1 = (unsigned char)u[1];
-        unsigned char b2 = (unsigned char)u[2];
-        unsigned int cp = ((b0 & 0x0F) << 12) | ((b1 & 0x3F) << 6) | (b2 & 0x3F);
-        if ((cp >= 0x2600 && cp <= 0x27BF) || (cp >= 0x2300 && cp <= 0x23FF) || (cp >= 0x2B00 && cp <= 0x2BFF))
-            return 1;
-    }
-    return 0;
+    return (int)wg_fn_is_emoji_bytes((unsigned char)u[0], (unsigned char)u[1], (unsigned char)u[2]);
 }
 
 static void put_utf8_cell(const char *u) {

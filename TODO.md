@@ -15,4 +15,4 @@
 - [x] **Emoji stress bug:** cached `CTFontRef` in CoreText, bumped glyph cache to `4096` slots (`32` probes), and added 3-byte emoji fallback (`U+2600..U+27BF`, `U+2300..U+23FF`, `U+2B00..U+2BFF` for `✅`, `⚡`, etc.).
 - [x] **Native macOS menu bar (`NSMenu`):** added `src/wterm_menu_macos.m` with `wterm` (`Settings… Cmd+,`, `Quit Cmd+Q`), `Shell` (`New Window Cmd+N`, `New Tab Cmd+T`), `Edit` (`Copy Cmd+C`, `Paste Cmd+V`, `Clear Cmd+K`), `View` (`Zoom In/Out`).
 - [x] **Scrollback buffer + mouse wheel / trackpad scroll:** added `1000`-line ring buffer with `SDL_MOUSEWHEEL` support and auto-snap to live bottom on input/output.
-- [ ] **Move core ANSI/grid logic into Wang (`.wg`)** to raise Wang share above `11.1%`.
+- [x] **Move core ANSI/grid logic into Wang (`.wg`):** moved `ansi256_rgb()` (256-color palette) and `is_emoji_bytes()` (UTF-8 3-byte/4-byte emoji detection) into `src/main.wg` and call them directly from `wterm_pty.c`.

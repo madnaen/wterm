@@ -1,4 +1,5 @@
 // wterm — GPU-accelerated terminal emulator configured & driven by pure Wang!
+// Theme, config parsing, ANSI 256-color palette, and emoji range detection live in Wang.
 extern fn wterm_init(title: str, w: i64, h: i64) -> i64
 extern fn wterm_set_bg(r: i64, g: i64, b: i64)
 extern fn wterm_set_fg(r: i64, g: i64, b: i64)
@@ -8,6 +9,57 @@ extern fn wterm_poll() -> i64
 extern fn wterm_render()
 extern fn wterm_sleep(ms: i64)
 extern fn wterm_close()
+
+// Packed 0xRRGGBB ANSI 256-color lookup compiled from pure Wang.
+fn ansi256_rgb(n: i64) -> i64 {
+    if n == 0 { return 1000212 }   // #0F1714
+    if n == 1 { return 16282225 }  // #F87171
+    if n == 2 { return 3462041 }   // #34D399
+    if n == 3 { return 16498468 }  // #FBBF24
+    if n == 4 { return 6333946 }   // #60A5FA
+    if n == 5 { return 12616956 }  // #C084FC
+    if n == 6 { return 3003583 }   // #2DD4BF
+    if n == 7 { return 14870768 }  // #E2E8F0
+    if n == 8 { return 4674921 }   // #475569
+    if n == 9 { return 16557477 }  // #FCA5A5
+    if n == 10 { return 7268279 }  // #6EE7B7
+    if n == 11 { return 16638023 } // #FDE047
+    if n == 12 { return 9684477 }  // #93C5FD
+    if n == 13 { return 14202110 } // #D8B4FE
+    if n == 14 { return 6220500 }  // #5EEAD4
+    if n == 15 { return 16317180 } // #F8FAFC
+    if n >= 16 && n < 232 {
+        let v: i64 = n - 16
+        let r_idx: i64 = v / 36
+        let g_idx: i64 = (v / 6) % 6
+        let b_idx: i64 = v % 6
+        let r: i64 = 0
+        if r_idx > 0 { r = r_idx * 40 + 55 }
+        let g: i64 = 0
+        if g_idx > 0 { g = g_idx * 40 + 55 }
+        let b: i64 = 0
+        if b_idx > 0 { b = b_idx * 40 + 55 }
+        return r * 65536 + g * 256 + b
+    }
+    if n >= 232 && n < 256 {
+        let gray: i64 = 8 + (n - 232) * 10
+        return gray * 65536 + gray * 256 + gray
+    }
+    return 15135468 // #E6F2EC default fg
+}
+
+// Emoji & symbol detection from leading UTF-8 bytes (compiled from pure Wang).
+fn is_emoji_bytes(b0: i64, b1: i64, b2: i64) -> i64 {
+    if b0 >= 240 { return 1 }
+    if b0 == 226 {
+        let cp: i64 = (b0 - 224) * 4096 + (b1 - 128) * 64 + (b2 - 128)
+        if cp >= 9728 && cp <= 9983 { return 1 }   // U+2600..U+26FF (⚡ etc.)
+        if cp >= 9984 && cp <= 10175 { return 1 }  // U+2700..U+27BF (✅ etc.)
+        if cp >= 8960 && cp <= 9215 { return 1 }   // U+2300..U+23FF
+        if cp >= 11008 && cp <= 11263 { return 1 } // U+2B00..U+2BFF
+    }
+    return 0
+}
 
 fn apply_karawang_theme() -> i64 {
     // Obsidian-emerald background (#090E0C)
