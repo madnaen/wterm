@@ -389,15 +389,16 @@ long long wterm_init(const char *title, long long w, long long h) {
         execl(sh, sh, (char *)NULL);
         _exit(127);
     }
+#if defined(__APPLE__)
+    static int g_menu_ready = 0;
+    if (!g_menu_ready) { g_menu_ready = 1; wterm_setup_macos_menu(); }
+#endif
     if (g_master_fd >= 0) {
         int fl = fcntl(g_master_fd, F_GETFL, 0);
         fcntl(g_master_fd, F_SETFL, fl | O_NONBLOCK);
         sync_pty_size();
     }
     SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "1");
-#if defined(__APPLE__)
-    wterm_setup_macos_menu();
-#endif
     return 0;
 }
 
@@ -533,6 +534,10 @@ long long wterm_poll(void) {
             else if (k == SDLK_LEFT) { g_scroll_offset = 0; send_bytes("\x1b[D", 3); }
         }
     }
+#if defined(__APPLE__)
+    static int g_menu_ready = 0;
+    if (!g_menu_ready) { g_menu_ready = 1; wterm_setup_macos_menu(); }
+#endif
     if (g_master_fd >= 0) {
         unsigned char buf[16384];
         ssize_t n;
