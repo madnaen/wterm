@@ -828,6 +828,18 @@ void wterm_render(void) {
                     SDL_RenderFillRect(g_ren, &bg_rc);
                 }
                 if (cell->utf8[0] == ' ' && cell->utf8[1] == '\0') continue;
+                if ((unsigned char)cell->utf8[0] == 0xE2 && (unsigned char)cell->utf8[1] == 0x96) {
+                    unsigned char b2 = (unsigned char)cell->utf8[2];
+                    int half = g_cell_h / 2;
+                    if (b2 == 0x80 || b2 == 0x84 || b2 == 0x88) {
+                        SDL_SetRenderDrawColor(g_ren, cell->fg.r, cell->fg.g, cell->fg.b, 255);
+                        SDL_Rect br = { x, y, g_cell_w + 1, g_cell_h };
+                        if (b2 == 0x80) { br.h = half; }
+                        else if (b2 == 0x84) { br.y = y + half; br.h = g_cell_h - half; }
+                        SDL_RenderFillRect(g_ren, &br);
+                        continue;
+                    }
+                }
                 int is_emoji = is_emoji_utf8(cell->utf8);
                 GlyphCache *gc = cache_get(cell->utf8, cell->fg, is_emoji);
                 if (gc && gc->tex) {
