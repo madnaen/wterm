@@ -466,8 +466,7 @@ static void term_putc(unsigned char c) {
     if (c == 0x1B) { g_esc_state = 1; return; }
     if (c == '\r') { g_cur_col = 0; return; }
     if (c == '\n') {
-        g_cur_col = 0;
-        if (++g_cur_row >= TERM_ROWS) term_scroll();
+        if (++g_cur_row >= g_rows) term_scroll();
         return;
     }
     if (c == '\b' || c == 127) {
