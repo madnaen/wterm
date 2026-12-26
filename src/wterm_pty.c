@@ -335,7 +335,8 @@ static int is_emoji_utf8(const char *u) {
 }
 
 static void put_utf8_cell(const char *u) {
-    if (g_cur_col >= TERM_COLS) {
+    int wide = is_emoji_utf8(u);
+    if (g_cur_col + (wide ? 2 : 1) > TERM_COLS) {
         g_cur_col = 0;
         if (++g_cur_row >= TERM_ROWS) term_scroll();
     }
@@ -345,6 +346,13 @@ static void put_utf8_cell(const char *u) {
     cell->fg = g_fg;
     cell->bg = g_bg;
     cell->has_bg = g_has_bg;
+    if (wide && g_cur_col < TERM_COLS) {
+        Cell *sp = &g_grid[g_cur_row][g_cur_col++];
+        sp->utf8[0] = '\0';
+        sp->fg = g_fg;
+        sp->bg = g_bg;
+        sp->has_bg = g_has_bg;
+    }
 }
 
 static void term_putc(unsigned char c) {
