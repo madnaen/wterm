@@ -68,6 +68,7 @@ static int g_scroll_offset = 0;
 static int g_quit_req = 0;
 static int g_cur_row = 0;
 static int g_cur_col = 0;
+static int g_cursor_visible = 1;
 static int g_sel_active = 0, g_selecting = 0;
 static int g_sel_r0 = 0, g_sel_c0 = 0, g_sel_r1 = 0, g_sel_c1 = 0;
 static int g_dirty = 1;
@@ -425,6 +426,10 @@ static void term_putc(unsigned char c) {
                 sscanf(g_csi_buf, "%d;%d", &row, &col);
                 g_cur_row = (int)wg_fn_clamp_cursor(row - 1, TERM_ROWS);
                 g_cur_col = (int)wg_fn_clamp_cursor(col - 1, TERM_COLS);
+            } else if (c == 'l' && strcmp(g_csi_buf, "?25") == 0) {
+                g_cursor_visible = 0;
+            } else if (c == 'h' && strcmp(g_csi_buf, "?25") == 0) {
+                g_cursor_visible = 1;
             }
             g_esc_state = 0;
         } else if (g_csi_len < 126) {
@@ -847,7 +852,7 @@ void wterm_render(void) {
         SDL_Rect sb_rc = { out_w - 6 * g_dpi_scale, thumb_y, 4 * g_dpi_scale, thumb_h };
         SDL_RenderFillRect(g_ren, &sb_rc);
     }
-    if (g_scroll_offset == 0 && ((SDL_GetTicks() / 500) % 2) == 0) {
+    if (g_cursor_visible && g_scroll_offset == 0 && ((SDL_GetTicks() / 500) % 2) == 0) {
         SDL_SetRenderDrawColor(g_ren, CURSOR_FG.r, CURSOR_FG.g, CURSOR_FG.b, 255);
         SDL_Rect cur = { PAD_X * g_dpi_scale + g_cur_col * g_cell_w, tab_bar_px() + PAD_Y * g_dpi_scale + g_cur_row * g_cell_h, g_cell_w, g_cell_h };
         SDL_RenderFillRect(g_ren, &cur);
