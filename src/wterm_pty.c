@@ -150,6 +150,8 @@ static int spawn_pty_session(int *out_fd, pid_t *out_pid) {
         const char *sh = getenv("SHELL");
         if (!sh || !*sh) sh = "/bin/sh";
         setenv("TERM", "xterm-256color", 1);
+        if (!getenv("LANG") || !*getenv("LANG")) setenv("LANG", "en_US.UTF-8", 1);
+        if (!getenv("LC_ALL") || !*getenv("LC_ALL")) setenv("LC_ALL", "en_US.UTF-8", 1);
         execl(sh, sh, (char *)NULL);
         _exit(127);
     }
