@@ -54,7 +54,10 @@ fn is_emoji_bytes(b0: i64, b1: i64, b2: i64) -> i64 {
     if b0 == 226 {
         let cp: i64 = (b0 - 224) * 4096 + (b1 - 128) * 64 + (b2 - 128)
         if cp >= 9728 && cp <= 9983 { return 1 }   // U+2600..U+26FF (⚡ etc.)
-        if cp >= 9984 && cp <= 10175 { return 1 }  // U+2700..U+27BF (✅ etc.)
+        if cp >= 9984 && cp <= 10175 {             // U+2700..U+27BF (✅ etc.)
+            if cp == 10094 || cp == 10095 { return 0 } // keep ❮/❯ (U+276E/U+276F) in Nerd Font
+            return 1
+        }
         if cp >= 8960 && cp <= 9215 { return 1 }   // U+2300..U+23FF
         if cp >= 11008 && cp <= 11263 { return 1 } // U+2B00..U+2BFF
     }
