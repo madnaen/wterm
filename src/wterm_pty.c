@@ -16,8 +16,8 @@ extern void wterm_setup_macos_menu(void);
 #include <pty.h>
 #endif
 
-#define TERM_ROWS 32
-#define TERM_COLS 120
+#define TERM_ROWS 64
+#define TERM_COLS 220
 #define SCROLLBACK_LINES 1000
 #define MAX_TABS 8
 #define TAB_BAR_H 28
@@ -60,6 +60,8 @@ static pid_t g_child_pid = -1;
 
 static Cell g_grid[TERM_ROWS][TERM_COLS];
 static Cell g_sb[SCROLLBACK_LINES][TERM_COLS];
+static int g_rows = 32;
+static int g_cols = 120;
 static int g_sb_head = 0;
 static int g_sb_count = 0;
 static int g_scroll_offset = 0;
@@ -144,9 +146,11 @@ static void tab_load(int idx) {
 }
 
 static int spawn_pty_session(int *out_fd, pid_t *out_pid) {
-    struct winsize ws = { TERM_ROWS, TERM_COLS, 0, 0 };
+    struct winsize ws = { (unsigned short)g_rows, (unsigned short)g_cols, 0, 0 };
     pid_t pid = forkpty(out_fd, NULL, NULL, &ws);
     if (pid == 0) {
+        const char *home = getenv("HOME");
+        if (home && *home) (void)chdir(home);
         const char *sh = getenv("SHELL");
         if (!sh || !*sh) sh = "/bin/sh";
         setenv("TERM", "xterm-256color", 1);
@@ -325,9 +329,9 @@ static void term_scroll(void) {
     memcpy(g_sb[g_sb_head], g_grid[0], sizeof(g_grid[0]));
     g_sb_head = (g_sb_head + 1) % SCROLLBACK_LINES;
     if (g_sb_count < SCROLLBACK_LINES) g_sb_count++;
-    for (int r = 1; r < TERM_ROWS; r++) memcpy(g_grid[r - 1], g_grid[r], sizeof(g_grid[0]));
-    memset(g_grid[TERM_ROWS - 1], 0, sizeof(g_grid[0]));
-    g_cur_row = TERM_ROWS - 1;
+    for (int r = 1; r < g_rows; r++) memcpy(g_grid[r - 1], g_grid[r], sizeof(g_grid[0]));
+    memset(g_grid[g_rows - 1], 0, sizeof(g_grid[0]));
+    g_cur_row = g_rows - 1;
 }
 
 static int is_emoji_utf8(const char *u) {
@@ -516,13 +520,15 @@ static void sync_pty_size(void) {
     if (!g_win || !g_ren || g_master_fd < 0 || g_cell_w <= 0 || g_cell_h <= 0) return;
     int out_w = 0, out_h = 0;
     SDL_GetRendererOutputSize(g_ren, &out_w, &out_h);
-    int cols = (out_w - 2 * PAD_X * g_dpi_scale - g_cell_w) / g_cell_w;
+    int cols = (out_w - 2 * PAD_X * g_dpi_scale) / g_cell_w;
     int rows = (out_h - tab_bar_px() - 2 * PAD_Y * g_dpi_scale) / g_cell_h;
     if (cols < 20) cols = 20;
     if (cols > TERM_COLS) cols = TERM_COLS;
     if (rows < 5) rows = 5;
     if (rows > TERM_ROWS) rows = TERM_ROWS;
-    struct winsize ws = { (unsigned short)rows, (unsigned short)cols, 0, 0 };
+    g_cols = cols;
+    g_rows = rows;
+    struct winsize ws = { (unsigned short)g_rows, (unsigned short)g_cols, 0, 0 };
     ioctl(g_master_fd, TIOCSWINSZ, &ws);
 }
 
