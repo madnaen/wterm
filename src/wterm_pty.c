@@ -399,6 +399,23 @@ static void term_putc(unsigned char c) {
             } else if (c == 'G') {
                 int col = atoi(g_csi_buf);
                 g_cur_col = (int)wg_fn_clamp_cursor(col - 1, TERM_COLS);
+            } else if (c == 'P') {
+                int n = atoi(g_csi_buf); if (n < 1) n = 1;
+                for (int cc = g_cur_col; cc < TERM_COLS; cc++) {
+                    if (cc + n < TERM_COLS) g_grid[g_cur_row][cc] = g_grid[g_cur_row][cc + n];
+                    else memset(&g_grid[g_cur_row][cc], 0, sizeof(Cell));
+                }
+            } else if (c == '@') {
+                int n = atoi(g_csi_buf); if (n < 1) n = 1;
+                for (int cc = TERM_COLS - 1; cc >= g_cur_col; cc--) {
+                    if (cc - n >= g_cur_col) g_grid[g_cur_row][cc] = g_grid[g_cur_row][cc - n];
+                    else memset(&g_grid[g_cur_row][cc], 0, sizeof(Cell));
+                }
+            } else if (c == 'X') {
+                int n = atoi(g_csi_buf); if (n < 1) n = 1;
+                for (int cc = g_cur_col; cc < g_cur_col + n && cc < TERM_COLS; cc++) {
+                    memset(&g_grid[g_cur_row][cc], 0, sizeof(Cell));
+                }
             } else if (c == 'H' || c == 'f') {
                 int row = 1, col = 1;
                 sscanf(g_csi_buf, "%d;%d", &row, &col);
@@ -499,7 +516,7 @@ static void sync_pty_size(void) {
     if (!g_win || !g_ren || g_master_fd < 0 || g_cell_w <= 0 || g_cell_h <= 0) return;
     int out_w = 0, out_h = 0;
     SDL_GetRendererOutputSize(g_ren, &out_w, &out_h);
-    int cols = (out_w - 2 * PAD_X * g_dpi_scale) / g_cell_w;
+    int cols = (out_w - 2 * PAD_X * g_dpi_scale - g_cell_w) / g_cell_w;
     int rows = (out_h - tab_bar_px() - 2 * PAD_Y * g_dpi_scale) / g_cell_h;
     if (cols < 20) cols = 20;
     if (cols > TERM_COLS) cols = TERM_COLS;
