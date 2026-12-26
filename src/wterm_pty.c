@@ -59,6 +59,10 @@ static int g_master_fd = -1;
 static pid_t g_child_pid = -1;
 
 static Cell g_grid[TERM_ROWS][TERM_COLS];
+static Cell g_alt_grid[TERM_ROWS][TERM_COLS];
+static int g_in_alt = 0;
+static int g_alt_saved_row = 0;
+static int g_alt_saved_col = 0;
 static Cell g_sb[SCROLLBACK_LINES][TERM_COLS];
 static int g_rows = 32;
 static int g_cols = 120;
@@ -430,6 +434,24 @@ static void term_putc(unsigned char c) {
                 g_cursor_visible = 0;
             } else if (c == 'h' && strcmp(g_csi_buf, "?25") == 0) {
                 g_cursor_visible = 1;
+            } else if (c == 'h' && strcmp(g_csi_buf, "?1049") == 0) {
+                if (!g_in_alt) {
+                    memcpy(g_alt_grid, g_grid, sizeof(g_grid));
+                    g_alt_saved_row = g_cur_row;
+                    g_alt_saved_col = g_cur_col;
+                    memset(g_grid, 0, sizeof(g_grid));
+                    g_cur_row = 0;
+                    g_cur_col = 0;
+                    g_in_alt = 1;
+                    g_scroll_offset = 0;
+                }
+            } else if (c == 'l' && strcmp(g_csi_buf, "?1049") == 0) {
+                if (g_in_alt) {
+                    memcpy(g_grid, g_alt_grid, sizeof(g_grid));
+                    g_cur_row = g_alt_saved_row;
+                    g_cur_col = g_alt_saved_col;
+                    g_in_alt = 0;
+                }
             }
             g_esc_state = 0;
         } else if (g_csi_len < 126) {
