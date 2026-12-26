@@ -71,10 +71,10 @@ fn clamp_cursor(v: i64, max_val: i64) -> i64 {
     return v
 }
 
-// Compute next tab stop column (multiple of 4), clamped to TERM_COLS.
+// Compute next tab stop column (standard VT100 multiple of 8), clamped to TERM_COLS.
 fn next_tab_col(col: i64, max_cols: i64) -> i64 {
-    let rem: i64 = col % 4
-    let nxt: i64 = col + (4 - rem)
+    let rem: i64 = col % 8
+    let nxt: i64 = col + (8 - rem)
     if nxt > max_cols { return max_cols }
     return nxt
 }
